@@ -62,6 +62,7 @@ public sealed partial class FolderNodeViewModel : ObservableObject
 {
   private readonly Func<FolderNodeViewModel, Task> _loadChildren;
   private bool _hasLoaded;
+  private bool _isLoading;
 
   public FolderNodeViewModel(string fullPath, string name, bool hasChildren, Func<FolderNodeViewModel, Task> loadChildren)
   {
@@ -82,10 +83,18 @@ public sealed partial class FolderNodeViewModel : ObservableObject
 
   partial void OnIsExpandedChanged(bool value)
   {
-    if (value && !_hasLoaded)
+    if (value && !_hasLoaded && !_isLoading) _ = LoadChildrenSafelyAsync();
+  }
+
+  private async Task LoadChildrenSafelyAsync()
+  {
+    _isLoading = true;
+    try { await _loadChildren(this); _hasLoaded = true; }
+    catch (Exception)
     {
-      _hasLoaded = true;
-      _ = _loadChildren(this);
+      Children.Clear();
+      Children.Add(new FolderNodeViewModel(string.Empty, "Could not load. Collapse and retry.", false, _ => Task.CompletedTask));
     }
+    finally { _isLoading = false; }
   }
 }

@@ -12,6 +12,9 @@ public sealed partial class ResultsViewModel(
 {
   private const int PageSize = 200;
   private Guid _scanId;
+  private long _requestGeneration;
+  private bool _resettingFilters;
+  private CancellationTokenSource? _queryCancellation;
   private EntrySort _sort = EntrySort.Size;
   private SortDirection _sortDirection = SortDirection.Descending;
 
@@ -49,18 +52,79 @@ public sealed partial class ResultsViewModel(
 
   public bool HasIssues => Issues.Count > 0;
   public bool HasNotice => !string.IsNullOrWhiteSpace(Notice);
-  public bool CanGoBack => CurrentPage > 1;
-  public bool CanGoForward => CurrentPage < TotalPages;
+  public bool CanGoBack => !IsLoading && CurrentPage > 1;
+  public bool CanGoForward => !IsLoading && CurrentPage < TotalPages;
   public bool HasSelectedEntry => SelectedEntry is not null;
   public bool HasEntries => Entries.Count > 0;
+  public bool IsEmpty => !IsLoading && !HasEntries;
+
+  partial void OnIsLoadingChanged(bool value)
+  {
+    OnPropertyChanged(nameof(IsEmpty));
+    OnPropertyChanged(nameof(CanGoBack));
+    OnPropertyChanged(nameof(CanGoForward));
+  }
+
+  partial void OnSelectedCategoryFilterChanged(CategoryFilterViewModel? value) { if (!_resettingFilters) _ = ApplyFiltersAsync(); }
+  partial void OnSelectedHiddenFilterChanged(HiddenFilterViewModel? value) { if (!_resettingFilters) _ = ApplyFiltersAsync(); }
 
   partial void OnNoticeChanged(string value) => OnPropertyChanged(nameof(HasNotice));
   partial void OnSelectedEntryChanged(EntryItemViewModel? value) => OnPropertyChanged(nameof(HasSelectedEntry));
 
+  internal Guid ScanId => _scanId;
+
+  internal void Reset()
+  {
+    _queryCancellation?.Cancel();
+    _queryCancellation = null;
+    _requestGeneration++;
+    _scanId = Guid.Empty;
+    IsLoading = false;
+    SelectedEntry = null;
+    SearchText = string.Empty;
+    SelectedFolderPath = RootPath = StatusLabel = Notice = string.Empty;
+    Title = "Results";
+    AreIssuesVisible = false;
+    FolderRoots.Clear();
+    Metrics.Clear();
+    Issues.Clear();
+    OnPropertyChanged(nameof(HasIssues));
+    ClearEntries();
+  }
+
+  private void ClearEntries()
+  {
+    Entries.Clear();
+    CurrentPage = TotalPages = 1;
+    ResultCount = "0 items";
+    OnPropertyChanged(nameof(HasEntries));
+    OnPropertyChanged(nameof(IsEmpty));
+    OnPropertyChanged(nameof(CanGoBack));
+    OnPropertyChanged(nameof(CanGoForward));
+  }
+
   public async Task LoadAsync(Guid scanId)
   {
+    Reset();
+    var generation = _requestGeneration;
+    IsLoading = true;
     _scanId = scanId;
-    var scan = await repository.GetScanAsync(scanId) ?? throw new InvalidOperationException("The scan could not be found.");
+    ScanRecord? scan;
+    IReadOnlyList<ScanIssueRecord> issues;
+    try
+    {
+      scan = await repository.GetScanAsync(scanId);
+      if (generation != _requestGeneration) return;
+      if (scan is null) throw new InvalidOperationException("The scan could not be found.");
+      issues = await repository.GetIssuesAsync(scanId, 100);
+      if (generation != _requestGeneration) return;
+    }
+    catch
+    {
+      if (generation != _requestGeneration) return;
+      Reset();
+      throw;
+    }
     Title = scan.DisplayName;
     RootPath = scan.RootPath;
     SelectedFolderPath = scan.RootPath;
@@ -72,19 +136,19 @@ public sealed partial class ResultsViewModel(
     };
 
     BuildMetrics(scan);
-    Issues.Clear();
-    foreach (var issue in await repository.GetIssuesAsync(scanId, 100))
+    foreach (var issue in issues)
       Issues.Add($"{issue.Path} · {issue.Message}");
     OnPropertyChanged(nameof(HasIssues));
 
-    FolderRoots.Clear();
     var rootNode = new FolderNodeViewModel(scan.RootPath, scan.DisplayName, scan.Totals.FolderCount > 0, LoadChildrenAsync)
     {
       IsExpanded = true
     };
     FolderRoots.Add(rootNode);
+    _resettingFilters = true;
     SelectedCategoryFilter = CategoryFilters[0];
     SelectedHiddenFilter = HiddenFilters[0];
+    _resettingFilters = false;
     CurrentPage = 1;
     await LoadEntriesAsync();
   }
@@ -156,8 +220,8 @@ public sealed partial class ResultsViewModel(
   [RelayCommand]
   private async Task CopyPathAsync()
   {
-    await RunFileActionAsync(path => fileActions.CopyPathAsync(path));
-    if (SelectedEntry is not null) Notice = "Path copied to the clipboard.";
+    if (await RunFileActionAsync(path => fileActions.CopyPathAsync(path)))
+      Notice = "Path copied to the clipboard.";
   }
 
   [RelayCommand]
@@ -168,8 +232,13 @@ public sealed partial class ResultsViewModel(
 
   private async Task LoadEntriesAsync()
   {
-    if (_scanId == Guid.Empty) return;
+    if (_scanId == Guid.Empty || RootPath.Length == 0) return;
+    var generation = ++_requestGeneration;
+    _queryCancellation?.Cancel();
+    using var cancellation = new CancellationTokenSource();
+    _queryCancellation = cancellation;
     IsLoading = true;
+    SelectedEntry = null;
     Notice = string.Empty;
     try
     {
@@ -182,24 +251,39 @@ public sealed partial class ResultsViewModel(
         _sort,
         _sortDirection,
         CurrentPage,
-        PageSize));
+        PageSize), cancellation.Token);
+      if (generation != _requestGeneration) return;
       Entries.Clear();
       foreach (var item in result.Items) Entries.Add(new EntryItemViewModel(item));
       OnPropertyChanged(nameof(HasEntries));
+      OnPropertyChanged(nameof(IsEmpty));
       TotalPages = result.TotalPages;
       ResultCount = $"{result.TotalCount:N0} {(result.TotalCount == 1 ? "item" : "items")}";
       OnPropertyChanged(nameof(CanGoBack));
       OnPropertyChanged(nameof(CanGoForward));
     }
+    catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+    catch (Exception)
+    {
+      if (generation != _requestGeneration) return;
+      ClearEntries();
+      Notice = "Results could not be loaded. Try searching again.";
+    }
     finally
     {
-      IsLoading = false;
+      if (generation == _requestGeneration)
+      {
+        _queryCancellation = null;
+        IsLoading = false;
+      }
     }
   }
 
   private async Task LoadChildrenAsync(FolderNodeViewModel node)
   {
-    var page = await repository.GetChildFoldersAsync(_scanId, node.FullPath);
+    var scanId = _scanId;
+    var page = await repository.GetChildFoldersAsync(scanId, node.FullPath);
+    if (scanId != _scanId) return;
     node.Children.Clear();
     foreach (var child in page.Items)
       node.Children.Add(new FolderNodeViewModel(child.FullPath, child.Name, child.HasChildren, LoadChildrenAsync));
@@ -223,11 +307,12 @@ public sealed partial class ResultsViewModel(
     }
   }
 
-  private async Task RunFileActionAsync(Func<string, Task> action)
+  private async Task<bool> RunFileActionAsync(Func<string, Task> action)
   {
-    if (SelectedEntry is null) return;
+    if (SelectedEntry is null) return false;
+    var path = SelectedEntry.FullPath;
     Notice = string.Empty;
-    try { await action(SelectedEntry.FullPath); }
-    catch (Exception exception) { Notice = exception.Message; }
+    try { await action(path); return true; }
+    catch (Exception exception) { Notice = exception.Message; return false; }
   }
 }

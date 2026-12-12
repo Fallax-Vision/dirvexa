@@ -15,12 +15,12 @@ without modifying the scanned content.
 - Full saved snapshots with lazy folder navigation, search, category/hidden
   filters, server-side sorting, and paged rows.
 - Read-only copy path, open, and reveal-in-Explorer actions.
-- Newest-20 history retention with individual and clear-all deletion.
+- Newest-5 history retention with individual and clear-all deletion.
 - Immediate System, Light, and Dark themes.
 - Manual, anonymous GitHub release checks with no automatic download or execution.
 - GPU-first Windows rendering with a safe software fallback.
 - Local-only SQLite data and diagnostics under `%LOCALAPPDATA%\Dirvexa`.
-- Self-contained portable and NSIS setup targets for Windows x64 and ARM64.
+- Self-contained portable and modern per-user setup targets for Windows x64 and ARM64.
 
 Dirvexa never follows junctions or symbolic links, elevates itself, changes
 scanned files, or sends telemetry. Network access occurs only when the user
@@ -32,7 +32,7 @@ explicitly checks for updates; no local scan information is transmitted.
 - Official runtime target: Windows 11 x64 and ARM64.
 - Windows 10 22H2 x64: best-effort compatibility only because ordinary Windows
   10 is outside the current .NET 10 support matrix.
-- Installer builds: NSIS 3 (`makensis.exe`). Portable builds do not require NSIS.
+- Setup and portable builds require only the .NET 10 SDK; no external installer toolchain is needed.
 
 ## Build and test
 
@@ -51,7 +51,7 @@ dotnet run --project src/Dirvexa.App/Dirvexa.App.csproj
 Build portable and setup artifacts:
 
 ```powershell
-./scripts/Build-Windows.ps1 -Version 0.2.0
+./scripts/Build-Windows.ps1 -Version 0.4.0
 ```
 
 The checked-in app icon is generated from the symmetrical directory-focus mark
@@ -71,9 +71,9 @@ User-facing outputs are written to three folders under `artifacts/windows/`:
 - `Checksums`: optional SHA-256 verification files for advanced users.
 
 `artifacts/windows/README.txt` repeats this guidance beside every build. Publish
-staging is temporary and is never presented as a downloadable application. If
-NSIS is unavailable, the script still produces both portable executables and
-reports that setup creation was skipped. The build version must match the
+staging is temporary and is never presented as a downloadable application. The
+setup uses a compact, themed one-screen flow, installs without elevation, and
+offers **Open Dirvexa** when it finishes. The build version must match the
 project version. After a successful versioned build, the output folders retain
 only the current and immediately previous semantic versions.
 
@@ -87,8 +87,9 @@ certificate or signing secret belongs in this repository.
   classification, formatting, and iterative scanner.
 - `src/Dirvexa.App`: Avalonia MVVM UI, SQLite persistence, LocalAppData settings,
   and Windows file actions.
+- `src/Dirvexa.Setup`: modern setup, stable installed launcher, shortcut and
+  uninstall lifecycle.
 - `tests/Dirvexa.Tests`: unit and integration coverage.
-- `packaging/windows`: NSIS installer source.
 - `plans`: approved implementation plans.
 
 ## Privacy and data
@@ -102,3 +103,30 @@ Scan snapshots are derived metadata and may contain local paths. They remain in
 
 Dirvexa is free and open-source software released under the MIT License. See
 [LICENSE](LICENSE).
+
+## Storage and release hygiene
+
+Production distribution is GitHub Releases; there is no web server or production
+database. Keep the current release and one previous release, including each
+architecture's setup, portable, and checksums. Generated binaries, build staging,
+logs, backups, and test captures stay out of Git. CI checkouts have depth 1 and
+artifacts expire after 3 days. Keep 3 successful and 5 failed completed runs per
+workflow. Preserve source commits and tags; do not rewrite shared history for
+routine cleanup. Binaries belong only in Releases.
+
+Interrupted scans recover as visible partial snapshots on the next launch.
+The app retains 5 completed/partial snapshots and up to 1,000 issue details per
+scan (total issue counts remain accurate). Retention compacts the database only
+after deleting old snapshots and while no scan runs. One snapshot can still be
+large when scanning a large drive; Clear history reclaims its storage.
+Diagnostics rotate at 1 MiB with 3 files total and omit exception messages/paths.
+No automatic backups are created; repairs may keep at most 2 relevant verified
+copies. Tests use temporary roots, never the owner's actual database.
+
+Version 0.4.0 adds an idempotent performance index, applied automatically at startup:
+
+```sql
+CREATE INDEX IF NOT EXISTS idx_issues_scan ON scan_issues(scan_id, id);
+```
+
+No columns or data format change; existing installations need no manual SQL.

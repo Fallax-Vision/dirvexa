@@ -28,9 +28,21 @@ public sealed partial class ScanLandingViewModel(
 
   partial void OnErrorMessageChanged(string value) => OnPropertyChanged(nameof(HasError));
 
+  private long _loadGeneration;
+
+  internal void Forget(Guid? scanId)
+  {
+    ++_loadGeneration;
+    if (scanId is null) RecentScans.Clear();
+    else if (RecentScans.FirstOrDefault(scan => scan.Id == scanId) is { } item) RecentScans.Remove(item);
+    OnPropertyChanged(nameof(HasRecentScans));
+  }
+
   public async Task ReloadAsync()
   {
+    var generation = ++_loadGeneration;
     var scans = await repository.GetRecentScansAsync(5);
+    if (generation != _loadGeneration) return;
     RecentScans.Clear();
     foreach (var scan in scans) RecentScans.Add(new ScanListItemViewModel(scan));
     OnPropertyChanged(nameof(HasRecentScans));

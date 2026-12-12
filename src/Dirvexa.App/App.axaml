@@ -84,6 +84,12 @@
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="12" />
     </Style>
+    <Style Selector="ToolTip">
+      <Setter Property="MaxWidth" Value="480" />
+    </Style>
+    <Style Selector="ToolTip TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
     <Style Selector="Border.dialog-card"><Setter Property="CornerRadius" Value="12" /></Style>
     <Style Selector="Border.subtle-card">
       <Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}" />
@@ -100,10 +106,10 @@
       <Setter Property="Padding" Value="8,4" />
     </Style>
     <Style Selector="Button">
-      <Setter Property="MinHeight" Value="34" />
+      <Setter Property="MinHeight" Value="36" />
       <Setter Property="Padding" Value="14,5" />
       <Setter Property="CornerRadius" Value="6" />
-      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontSize" Value="12" />
       <Setter Property="FontWeight" Value="Bold" />
       <Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
@@ -114,7 +120,7 @@
       <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
     </Style>
     <Style Selector="Button.primary">
-      <Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}" />
+      <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
     </Style>
@@ -124,14 +130,14 @@
       <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
     </Style>
     <Style Selector="Button.quiet">
-      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="MinHeight" Value="36" />
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderBrush" Value="Transparent" />
       <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
       <Setter Property="Padding" Value="8,4" />
     </Style>
     <Style Selector="Button.link">
-      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="MinHeight" Value="36" />
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderBrush" Value="Transparent" />
       <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
@@ -166,13 +172,13 @@
     </Style>
     <Style Selector="Button.settings-caption"><Setter Property="Width" Value="42" /></Style>
     <Style Selector="ToggleButton.nav">
-      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="MinHeight" Value="36" />
       <Setter Property="Padding" Value="11,4" />
       <Setter Property="CornerRadius" Value="6" />
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderBrush" Value="Transparent" />
       <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontSize" Value="12" />
     </Style>
     <Style Selector="ToggleButton.nav:checked">
       <Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}" />
@@ -185,11 +191,11 @@
     </Style>
     <Style Selector="ToggleButton.segment">
       <Setter Property="Padding" Value="12,5" />
-      <Setter Property="MinHeight" Value="32" />
+      <Setter Property="MinHeight" Value="36" />
       <Setter Property="CornerRadius" Value="6" />
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderBrush" Value="Transparent" />
-      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontSize" Value="12" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
@@ -209,7 +215,7 @@
     </Style>
     <Style Selector="TextBox, ComboBox">
       <Setter Property="MinHeight" Value="36" />
-      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontSize" Value="12" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="Background" Value="{DynamicResource InputBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
@@ -247,17 +253,17 @@
       <Setter Property="GridLinesVisibility" Value="Horizontal" />
       <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource BorderBrush}" />
       <Setter Property="RowHeight" Value="34" />
-      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontSize" Value="12" />
     </Style>
     <Style Selector="DataGridColumnHeader">
       <Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="MinHeight" Value="34" />
+      <Setter Property="MinHeight" Value="36" />
       <Setter Property="HorizontalContentAlignment" Value="Left" />
     </Style>
     <Style Selector="DataGridRow:pointerover"><Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" /></Style>
     <Style Selector="DataGridRow:selected"><Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" /></Style>
-    <Style Selector="TreeView, TreeViewItem"><Setter Property="FontSize" Value="11" /></Style>
-    <Style Selector="TreeViewItem"><Setter Property="MinHeight" Value="30" /></Style>
+    <Style Selector="TreeView, TreeViewItem"><Setter Property="FontSize" Value="12" /></Style>
+    <Style Selector="TreeViewItem"><Setter Property="MinHeight" Value="36" /></Style>
   </Application.Styles>
 </Application>

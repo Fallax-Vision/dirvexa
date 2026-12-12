@@ -16,6 +16,7 @@ public sealed class AppSettingsService(AppPaths paths)
   {
     try
     {
+      paths.ValidateOwnedPaths();
       var file = new FileInfo(paths.Settings);
       if (!file.Exists || file.Length > MaxSettingsBytes) return new AppSettings();
       var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(paths.Settings), JsonOptions) ?? new AppSettings();
@@ -35,6 +36,7 @@ public sealed class AppSettingsService(AppPaths paths)
     try
     {
       if (generation != Volatile.Read(ref _requestedGeneration)) return;
+      paths.ValidateOwnedPaths();
       temporaryPath = $"{paths.Settings}.{Guid.NewGuid():N}.tmp";
       await using (var stream = new FileStream(
                      temporaryPath,

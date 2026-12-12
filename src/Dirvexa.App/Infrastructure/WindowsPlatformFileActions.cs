@@ -7,21 +7,19 @@ namespace Dirvexa.App.Infrastructure;
 
 public sealed class WindowsPlatformFileActions(Func<Window?> getWindow) : IPlatformFileActions
 {
-  public Task OpenAsync(string path)
+  public Task OpenAsync(string path) => Task.Run(() =>
   {
     EnsureExists(path);
     Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-    return Task.CompletedTask;
-  }
+  });
 
-  public Task RevealAsync(string path)
+  public Task RevealAsync(string path) => Task.Run(() =>
   {
     EnsureExists(path);
-    var startInfo = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+    var startInfo = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")) { UseShellExecute = false };
     startInfo.ArgumentList.Add($"/select,{path}");
     Process.Start(startInfo);
-    return Task.CompletedTask;
-  }
+  });
 
   public async Task CopyPathAsync(string path)
   {
@@ -30,13 +28,12 @@ public sealed class WindowsPlatformFileActions(Func<Window?> getWindow) : IPlatf
     await clipboard.SetTextAsync(path);
   }
 
-  public Task OpenUriAsync(Uri uri)
+  public Task OpenUriAsync(Uri uri) => Task.Run(() =>
   {
     if (!OfficialReleaseUriValidator.IsTrustedReleasePage(uri))
       throw new InvalidOperationException("Only official Dirvexa release links can be opened.");
     Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
-    return Task.CompletedTask;
-  }
+  });
 
   private static void EnsureExists(string path)
   {

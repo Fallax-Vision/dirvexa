@@ -73,7 +73,7 @@ public sealed class RepositoryAndScannerTests
   }
 
   [Fact]
-  public async Task RetentionKeepsNewestTwentySnapshots()
+  public async Task RetentionKeepsNewestFiveSnapshots()
   {
     using var data = TemporaryDirectory.Create();
     var repository = new SqliteScanRepository(new AppPaths(data.Path));
@@ -87,7 +87,7 @@ public sealed class RepositoryAndScannerTests
 
     await repository.EnforceRetentionAsync(20);
     var history = await repository.GetHistoryAsync();
-    Assert.Equal(20, history.Count);
+    Assert.Equal(5, history.Count);
     Assert.Equal("Data 22", history[0].DisplayName);
     Assert.DoesNotContain(history, scan => scan.DisplayName == "Data 0");
   }
@@ -105,7 +105,7 @@ public sealed class RepositoryAndScannerTests
   }
 
   [Fact]
-  public async Task HistoryQueryIsHardLimitedToTwentySnapshots()
+  public async Task HistoryQueryIsHardLimitedToFiveSnapshots()
   {
     using var data = TemporaryDirectory.Create();
     var repository = new SqliteScanRepository(new AppPaths(data.Path));
@@ -119,7 +119,7 @@ public sealed class RepositoryAndScannerTests
 
     var history = await repository.GetHistoryAsync();
 
-    Assert.Equal(20, history.Count);
+    Assert.Equal(5, history.Count);
     Assert.Equal("Data 24", history[0].DisplayName);
   }
 

@@ -171,7 +171,7 @@ public sealed class FileSystemScanService : IScanService
     void AddIssue(string path, string message)
     {
       counters.IssueCount++;
-      issues.Add(new ScanIssueDraft(path, message));
+      if (counters.IssueCount <= 1000) issues.Add(new ScanIssueDraft(path, message));
     }
 
     void ReportIfDue(bool force)

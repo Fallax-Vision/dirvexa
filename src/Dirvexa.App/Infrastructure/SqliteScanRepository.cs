@@ -6,9 +6,10 @@ namespace Dirvexa.App.Infrastructure;
 
 public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
 {
-  private const int HistoryLimit = 20;
+  public const int HistoryLimit = 5;
   private const int FolderChildLimit = 2000;
   private readonly SemaphoreSlim _writeGate = new(1, 1);
+  private bool _compactionPending;
   private readonly string _connectionString = new SqliteConnectionStringBuilder
   {
     DataSource = paths.Database,
@@ -17,7 +18,10 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
     DefaultTimeout = 5
   }.ToString();
 
-  public async Task InitializeAsync(CancellationToken cancellationToken = default)
+  public Task InitializeAsync(CancellationToken cancellationToken = default) =>
+    Task.Run(() => InitializeAsyncCore(cancellationToken), cancellationToken);
+
+  private async Task InitializeAsyncCore(CancellationToken cancellationToken = default)
   {
     await using var connection = await OpenAsync(cancellationToken);
     await using var command = connection.CreateCommand();
@@ -78,6 +82,7 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
         message TEXT NOT NULL
       );
 
+      CREATE INDEX IF NOT EXISTS idx_issues_scan ON scan_issues(scan_id, id);
       CREATE INDEX IF NOT EXISTS idx_scans_completed ON scans(completed_utc DESC);
       CREATE INDEX IF NOT EXISTS idx_entries_scan_parent ON scan_entries(scan_id, parent_path, kind, name);
       CREATE INDEX IF NOT EXISTS idx_entries_scan_category ON scan_entries(scan_id, category, size_bytes DESC);
@@ -247,7 +252,10 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
       command.Parameters.AddWithValue("@limit", HistoryLimit);
     }, cancellationToken);
 
-  public async Task<PagedResult<ScanEntryRecord>> QueryEntriesAsync(EntryQuery query, CancellationToken cancellationToken = default)
+  public Task<PagedResult<ScanEntryRecord>> QueryEntriesAsync(EntryQuery query, CancellationToken cancellationToken = default) =>
+    Task.Run(() => QueryEntriesAsyncCore(query, cancellationToken), cancellationToken);
+
+  private async Task<PagedResult<ScanEntryRecord>> QueryEntriesAsyncCore(EntryQuery query, CancellationToken cancellationToken = default)
   {
     var pageSize = Math.Clamp(query.PageSize, 1, 500);
     var page = Math.Max(1, query.Page);
@@ -282,12 +290,12 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
     command.CommandText = $"""
       SELECT id, scan_id, parent_path, full_path, name, extension, kind, category, size_bytes, modified_utc, is_hidden
       FROM scan_entries WHERE {whereSql}
-      ORDER BY {orderColumn} {direction}, name COLLATE NOCASE ASC
+      ORDER BY {orderColumn} {direction}, name COLLATE NOCASE ASC, id ASC
       LIMIT @limit OFFSET @offset;
       """;
     AddEntryQueryParameters(command, query);
     command.Parameters.AddWithValue("@limit", pageSize);
-    command.Parameters.AddWithValue("@offset", (page - 1) * pageSize);
+    command.Parameters.AddWithValue("@offset", ((long)page - 1) * pageSize);
     var items = new List<ScanEntryRecord>();
     await using var reader = await command.ExecuteReaderAsync(cancellationToken);
     while (await reader.ReadAsync(cancellationToken))
@@ -309,7 +317,10 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
     return new PagedResult<ScanEntryRecord>(items, total, page, pageSize);
   }
 
-  public async Task<FolderPage> GetChildFoldersAsync(Guid scanId, string parentPath, CancellationToken cancellationToken = default)
+  public Task<FolderPage> GetChildFoldersAsync(Guid scanId, string parentPath, CancellationToken cancellationToken = default) =>
+    Task.Run(() => GetChildFoldersAsyncCore(scanId, parentPath, cancellationToken), cancellationToken);
+
+  private async Task<FolderPage> GetChildFoldersAsyncCore(Guid scanId, string parentPath, CancellationToken cancellationToken = default)
   {
     await using var connection = await OpenAsync(cancellationToken);
     await using var command = connection.CreateCommand();
@@ -334,7 +345,10 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
     return new FolderPage(folders, isTruncated);
   }
 
-  public async Task<IReadOnlyList<ScanIssueRecord>> GetIssuesAsync(Guid scanId, int limit, CancellationToken cancellationToken = default)
+  public Task<IReadOnlyList<ScanIssueRecord>> GetIssuesAsync(Guid scanId, int limit, CancellationToken cancellationToken = default) =>
+    Task.Run(() => GetIssuesAsyncCore(scanId, limit, cancellationToken), cancellationToken);
+
+  private async Task<IReadOnlyList<ScanIssueRecord>> GetIssuesAsyncCore(Guid scanId, int limit, CancellationToken cancellationToken = default)
   {
     await using var connection = await OpenAsync(cancellationToken);
     await using var command = connection.CreateCommand();
@@ -356,7 +370,7 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
       await using var command = connection.CreateCommand();
       command.CommandText = "DELETE FROM scans WHERE id = @id;";
       command.Parameters.AddWithValue("@id", scanId.ToString());
-      await command.ExecuteNonQueryAsync(token);
+      if (await command.ExecuteNonQueryAsync(token) > 0) await CompactIfIdleAsync(connection, token);
     }, cancellationToken);
   }
 
@@ -364,31 +378,53 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
   {
     await ExecuteWriteAsync(async token =>
     {
-      var hasRunningScan = false;
-      await using (var connection = await OpenAsync(token))
-      {
-        await using (var runningCommand = connection.CreateCommand())
-        {
-          runningCommand.CommandText = "SELECT EXISTS(SELECT 1 FROM scans WHERE status = @running LIMIT 1);";
-          runningCommand.Parameters.AddWithValue("@running", (int)ScanStatus.Running);
-          hasRunningScan = Convert.ToInt32(await runningCommand.ExecuteScalarAsync(token), CultureInfo.InvariantCulture) == 1;
-        }
-
-        await using var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM scans WHERE status <> @running;";
-        command.Parameters.AddWithValue("@running", (int)ScanStatus.Running);
-        await command.ExecuteNonQueryAsync(token);
-      }
-
-      if (!hasRunningScan)
-      {
-        await using var vacuumConnection = await OpenAsync(token);
-        await using var vacuum = vacuumConnection.CreateCommand();
-        vacuum.CommandText = "PRAGMA wal_checkpoint(TRUNCATE); VACUUM;";
-        await vacuum.ExecuteNonQueryAsync(token);
-      }
+      await using var connection = await OpenAsync(token);
+      await using var command = connection.CreateCommand();
+      command.CommandText = "DELETE FROM scans WHERE status <> @running;";
+      command.Parameters.AddWithValue("@running", (int)ScanStatus.Running);
+      if (await command.ExecuteNonQueryAsync(token) > 0) await CompactIfIdleAsync(connection, token);
     }, cancellationToken);
   }
+
+  private async Task CompactIfIdleAsync(SqliteConnection connection, CancellationToken token)
+  {
+    _compactionPending = true;
+    await using var command = connection.CreateCommand();
+    command.CommandText = "SELECT COUNT(*) FROM scans WHERE status = @running;";
+    command.Parameters.AddWithValue("@running", (int)ScanStatus.Running);
+    if (Convert.ToInt64(await command.ExecuteScalarAsync(token), CultureInfo.InvariantCulture) != 0) return;
+    command.Parameters.Clear();
+    command.CommandText = "VACUUM; PRAGMA wal_checkpoint(TRUNCATE);";
+    await command.ExecuteNonQueryAsync(token);
+    _compactionPending = false;
+  }
+
+  // Only called at desktop startup while holding the exclusive per-user data lock.
+  public Task RecoverInterruptedScansAsync(CancellationToken cancellationToken = default) => ExecuteWriteAsync(async token =>
+  {
+    await using var connection = await OpenAsync(token);
+    await using var command = connection.CreateCommand();
+    command.CommandText = """
+      INSERT OR REPLACE INTO scan_category_totals(scan_id, category, file_count, total_bytes)
+      SELECT e.scan_id, e.category, COUNT(*), CAST(MIN(TOTAL(e.size_bytes), 9223372036854775807) AS INTEGER)
+      FROM scan_entries e
+      WHERE e.scan_id IN (SELECT id FROM scans WHERE status = @running) AND e.kind = @file GROUP BY e.scan_id, e.category;
+      UPDATE scans SET status = @partial, completed_utc = @now,
+        total_bytes = (SELECT CAST(MIN(TOTAL(size_bytes), 9223372036854775807) AS INTEGER) FROM scan_entries WHERE scan_id = scans.id AND kind = @file),
+        file_count = (SELECT COUNT(*) FROM scan_entries WHERE scan_id = scans.id AND kind = @file),
+        folder_count = (SELECT COUNT(*) FROM scan_entries WHERE scan_id = scans.id AND kind = @folder),
+        hidden_file_count = (SELECT COUNT(*) FROM scan_entries WHERE scan_id = scans.id AND kind = @file AND is_hidden = 1),
+        hidden_folder_count = (SELECT COUNT(*) FROM scan_entries WHERE scan_id = scans.id AND kind = @folder AND is_hidden = 1),
+        issue_count = (SELECT COUNT(*) FROM scan_issues WHERE scan_id = scans.id)
+      WHERE status = @running;
+      """;
+    command.Parameters.AddWithValue("@running", (int)ScanStatus.Running);
+    command.Parameters.AddWithValue("@partial", (int)ScanStatus.CanceledPartial);
+    command.Parameters.AddWithValue("@file", (int)EntryKind.File);
+    command.Parameters.AddWithValue("@folder", (int)EntryKind.Directory);
+    command.Parameters.AddWithValue("@now", ToDatabase(DateTimeOffset.UtcNow));
+    await command.ExecuteNonQueryAsync(token);
+  }, cancellationToken);
 
   public async Task EnforceRetentionAsync(int keepCount, CancellationToken cancellationToken = default)
   {
@@ -404,8 +440,9 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
         );
         """;
       command.Parameters.AddWithValue("@running", (int)ScanStatus.Running);
-      command.Parameters.AddWithValue("@keep", Math.Max(1, keepCount));
-      await command.ExecuteNonQueryAsync(token);
+      command.Parameters.AddWithValue("@keep", Math.Clamp(keepCount, 1, HistoryLimit));
+      var deleted = await command.ExecuteNonQueryAsync(token);
+      if (deleted > 0 || _compactionPending) await CompactIfIdleAsync(connection, token);
     }, cancellationToken);
   }
 
@@ -423,7 +460,11 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
     }
   }
 
-  private async Task<IReadOnlyList<ScanRecord>> ReadScansAsync(
+  private Task<IReadOnlyList<ScanRecord>> ReadScansAsync(
+    string clause, Action<SqliteCommand> configure, CancellationToken cancellationToken) =>
+    Task.Run(() => ReadScansCoreAsync(clause, configure, cancellationToken), cancellationToken);
+
+  private async Task<IReadOnlyList<ScanRecord>> ReadScansCoreAsync(
     string clause,
     Action<SqliteCommand> configure,
     CancellationToken cancellationToken)
@@ -497,6 +538,7 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
 
   private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
   {
+    paths.ValidateOwnedPaths();
     var connection = new SqliteConnection(_connectionString);
     await connection.OpenAsync(cancellationToken);
     await using var command = connection.CreateCommand();
@@ -510,7 +552,7 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
     await _writeGate.WaitAsync(cancellationToken);
     try
     {
-      await RetryBusyAsync(operation, cancellationToken);
+      await Task.Run(() => RetryBusyAsync(operation, cancellationToken), cancellationToken);
     }
     finally
     {
@@ -523,7 +565,7 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
     await _writeGate.WaitAsync(cancellationToken);
     try
     {
-      return await RetryBusyAsync(operation, cancellationToken);
+      return await Task.Run(() => RetryBusyAsync(operation, cancellationToken), cancellationToken);
     }
     finally
     {

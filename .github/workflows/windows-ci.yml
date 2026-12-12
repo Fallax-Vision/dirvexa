@@ -10,11 +10,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test-and-publish:
     runs-on: windows-2025
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
@@ -28,17 +35,21 @@ jobs:
         shell: pwsh
         run: |
           $output = dotnet list Dirvexa.slnx package --vulnerable --include-transitive
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency audit failed.' }
           $output
           if ($output -match 'has the following vulnerable packages') { throw 'Vulnerable dependency detected.' }
       - name: Cross-publish portable binaries
         shell: pwsh
         run: |
-          [xml]$project = Get-Content src/Dirvexa.App/Dirvexa.App.csproj -Raw
+          [xml]$project = Get-Content Directory.Build.props -Raw
           ./scripts/Build-Windows.ps1 -Version ([string]$project.Project.PropertyGroup.Version) -SkipTests
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: windows-portable-ci
+          name: windows-release-ci
+          retention-days: 3
+          compression-level: 0
           path: |
+            artifacts/windows/Installers/Dirvexa-Setup-*.exe
             artifacts/windows/Portable/Dirvexa-*-portable.exe
-            artifacts/windows/Checksums/Dirvexa-*-portable.exe.sha256
+            artifacts/windows/Checksums/*.sha256
           if-no-files-found: error

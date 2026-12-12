@@ -10,26 +10,37 @@ public sealed partial class HistoryViewModel(
   Func<Guid, Task> openScan,
   Func<string, string, Task<bool>> confirm) : ObservableObject
 {
+  private long _loadGeneration;
+  internal event Action<Guid?>? SnapshotsRemoved;
   public ObservableCollection<ScanListItemViewModel> Scans { get; } = [];
 
   [ObservableProperty]
   private bool _isLoading;
 
+  [ObservableProperty] private string _notice = string.Empty;
+
   public bool HasScans => Scans.Count > 0;
 
   public async Task ReloadAsync()
   {
+    var generation = ++_loadGeneration;
     IsLoading = true;
+    Notice = string.Empty;
     try
     {
       var scans = await repository.GetHistoryAsync();
+      if (generation != _loadGeneration) return;
       Scans.Clear();
       foreach (var scan in scans) Scans.Add(new ScanListItemViewModel(scan));
       OnPropertyChanged(nameof(HasScans));
     }
+    catch (Exception)
+    {
+      if (generation == _loadGeneration) Notice = "History could not be loaded. Open History again to retry.";
+    }
     finally
     {
-      IsLoading = false;
+      if (generation == _loadGeneration) IsLoading = false;
     }
   }
 
@@ -41,8 +52,32 @@ public sealed partial class HistoryViewModel(
   {
     if (scan is null) return;
     if (!await confirm("Delete this scan?", $"The saved results for {scan.Name} will be removed. Files on disk are never changed.")) return;
-    await repository.DeleteScanAsync(scan.Id);
-    await ReloadAsync();
+    await DeleteHistoryAsync(scan.Id);
+  }
+
+  internal void Forget(Guid? scanId)
+  {
+    ++_loadGeneration;
+    if (scanId is null) Scans.Clear();
+    else if (Scans.FirstOrDefault(scan => scan.Id == scanId) is { } item) Scans.Remove(item);
+    OnPropertyChanged(nameof(HasScans));
+    IsLoading = false;
+  }
+
+  private async Task DeleteHistoryAsync(Guid? scanId)
+  {
+    IsLoading = true;
+    Notice = "Removing saved snapshots…";
+    try
+    {
+      if (scanId is Guid id) await repository.DeleteScanAsync(id);
+      else await repository.ClearHistoryAsync();
+      Forget(scanId);
+      SnapshotsRemoved?.Invoke(scanId);
+      Notice = "History updated.";
+    }
+    catch (Exception) { Notice = "History could not be updated. Try again."; }
+    finally { IsLoading = false; }
   }
 
   [RelayCommand]
@@ -50,7 +85,6 @@ public sealed partial class HistoryViewModel(
   {
     if (!HasScans) return;
     if (!await confirm("Clear scan history?", "All saved scan snapshots will be removed. Files on disk are never changed.")) return;
-    await repository.ClearHistoryAsync();
-    await ReloadAsync();
+    await DeleteHistoryAsync(null);
   }
 }

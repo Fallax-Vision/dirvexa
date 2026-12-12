@@ -1,4 +1,7 @@
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Threading;
+using System.ComponentModel;
 using Avalonia.Interactivity;
 using Dirvexa.App.ViewModels;
 
@@ -9,7 +12,39 @@ public partial class MainWindow : Window
   private bool _allowClose;
   private bool _wasNarrow;
 
-  public MainWindow() => InitializeComponent();
+  private MainWindowViewModel? _observedViewModel;
+  private IInputElement? _previousFocus;
+  private bool _closePending;
+
+  public MainWindow()
+  {
+    InitializeComponent();
+    DataContextChanged += (_, _) =>
+    {
+      if (_observedViewModel is not null) _observedViewModel.PropertyChanged -= OnViewModelChanged;
+      _observedViewModel = DataContext as MainWindowViewModel;
+      if (_observedViewModel is not null) _observedViewModel.PropertyChanged += OnViewModelChanged;
+    };
+    KeyDown += (_, args) =>
+    {
+      if (args.Key == Key.Escape && _observedViewModel?.IsDialogOpen == true)
+      {
+        args.Handled = true;
+        _observedViewModel.ChooseDialogCancelCommand.Execute(null);
+      }
+    };
+  }
+
+  private void OnViewModelChanged(object? sender, PropertyChangedEventArgs args)
+  {
+    if (args.PropertyName != nameof(MainWindowViewModel.IsDialogOpen)) return;
+    if (_observedViewModel?.IsDialogOpen == true)
+    {
+      _previousFocus = FocusManager?.GetFocusedElement();
+      Dispatcher.UIThread.Post(() => DialogCancelButton.Focus());
+    }
+    else Dispatcher.UIThread.Post(() => _previousFocus?.Focus());
+  }
 
   private void OnMinimizeClick(object? sender, RoutedEventArgs eventArgs) =>
     WindowState = WindowState.Minimized;
@@ -23,9 +58,15 @@ public partial class MainWindow : Window
   {
     if (_allowClose || DataContext is not MainWindowViewModel viewModel || !viewModel.IsScanRunning) return;
     eventArgs.Cancel = true;
-    if (!await viewModel.HandleCloseRequestAsync()) return;
-    _allowClose = true;
-    Close();
+    if (_closePending) return;
+    _closePending = true;
+    try
+    {
+      if (!await viewModel.HandleCloseRequestAsync()) return;
+      _allowClose = true;
+      Close();
+    }
+    finally { _closePending = false; }
   }
 
   private void OnSizeChanged(object? sender, SizeChangedEventArgs eventArgs)

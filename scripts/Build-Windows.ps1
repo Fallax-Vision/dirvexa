@@ -15,11 +15,11 @@ $checksumsOutput = Join-Path $windowsOutput 'Checksums'
 $temporaryRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
 $publishRoot = [System.IO.Path]::GetFullPath((Join-Path $temporaryRoot "Dirvexa-build-$PID-$([System.Guid]::NewGuid().ToString('N'))"))
 $project = Join-Path $projectRoot 'src\Dirvexa.App\Dirvexa.App.csproj'
+$setupProject = Join-Path $projectRoot 'src\Dirvexa.Setup\Dirvexa.Setup.csproj'
 $appIcon = Join-Path $projectRoot 'src\Dirvexa.App\Assets\Dirvexa.ico'
-$installerScript = Join-Path $projectRoot 'packaging\windows\Dirvexa.nsi'
 
-[xml]$projectXml = Get-Content -LiteralPath $project -Raw
-$projectVersion = [string]$projectXml.Project.PropertyGroup.Version
+[xml]$buildProperties = Get-Content -LiteralPath (Join-Path $projectRoot 'Directory.Build.props') -Raw
+$projectVersion = [string]$buildProperties.Project.PropertyGroup.Version
 if ($projectVersion -ne $Version) {
   throw "Build version '$Version' does not match the project version '$projectVersion'."
 }
@@ -32,7 +32,7 @@ if (-not $publishRoot.StartsWith($temporaryRoot, [System.StringComparison]::Ordi
   throw "Unsafe temporary publish directory: $publishRoot"
 }
 
-New-Item -ItemType Directory -Force -Path $installersOutput, $portableOutput, $checksumsOutput, $publishRoot | Out-Null
+New-Item -ItemType Directory -Force -Path $installersOutput, $portableOutput, $checksumsOutput | Out-Null
 
 if (-not $SkipTests) {
   dotnet test (Join-Path $projectRoot 'Dirvexa.slnx') -c Release
@@ -43,12 +43,20 @@ $versionNumbers = $Version.Split('-')[0].Split('.')
 $fileVersion = "$($versionNumbers[0]).$($versionNumbers[1]).$($versionNumbers[2]).0"
 $runtimes = @('win-x64', 'win-arm64')
 $portableFiles = @()
+$setupFiles = @()
 
+try {
+New-Item -ItemType Directory -Force -Path $publishRoot | Out-Null
 foreach ($runtime in $runtimes) {
-  $publishDirectory = [System.IO.Path]::GetFullPath((Join-Path $publishRoot $runtime))
+  $runtimeDirectory = [System.IO.Path]::GetFullPath((Join-Path $publishRoot $runtime))
+  $publishDirectory = [System.IO.Path]::GetFullPath((Join-Path $runtimeDirectory 'app'))
+  $payloadDirectory = [System.IO.Path]::GetFullPath((Join-Path $runtimeDirectory 'payload'))
+  $payloadZip = [System.IO.Path]::GetFullPath((Join-Path $runtimeDirectory 'payload.zip'))
+  $setupDirectory = [System.IO.Path]::GetFullPath((Join-Path $runtimeDirectory 'setup'))
   if (-not $publishDirectory.StartsWith($publishRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Unsafe publish directory: $publishDirectory"
   }
+  New-Item -ItemType Directory -Force -Path $payloadDirectory, $setupDirectory | Out-Null
 
   dotnet publish $project -c Release -r $runtime --self-contained true `
     -p:PublishSingleFile=true `
@@ -66,36 +74,40 @@ foreach ($runtime in $runtimes) {
   $portable = Join-Path $portableOutput "Dirvexa-$Version-$runtime-portable.exe"
   Copy-Item -LiteralPath (Join-Path $publishDirectory 'Dirvexa.exe') -Destination $portable -Force
   $portableFiles += $portable
+
+  Copy-Item -LiteralPath (Join-Path $publishDirectory 'Dirvexa.exe') `
+    -Destination (Join-Path $payloadDirectory 'Dirvexa.App.exe') -Force
+  Compress-Archive -LiteralPath (Join-Path $payloadDirectory 'Dirvexa.App.exe') `
+    -DestinationPath $payloadZip -CompressionLevel Optimal
+
+  dotnet publish $setupProject -c Release -r $runtime --self-contained true `
+    -p:PublishSingleFile=true `
+    -p:IncludeNativeLibrariesForSelfExtract=true `
+    -p:EnableCompressionInSingleFile=true `
+    -p:PublishTrimmed=false `
+    -p:DebugType=None `
+    -p:DebugSymbols=false `
+    -p:Version=$Version `
+    -p:FileVersion=$fileVersion `
+    -p:InformationalVersion=$Version `
+    -p:IncludeSourceRevisionInInformationalVersion=false `
+    -p:PayloadPath=$payloadZip `
+    -o $setupDirectory
+  if ($LASTEXITCODE -ne 0) { throw "Setup publish failed for $runtime." }
+
+  $setup = Join-Path $installersOutput "Dirvexa-Setup-$Version-$runtime.exe"
+  Copy-Item -LiteralPath (Join-Path $setupDirectory 'Dirvexa.Setup.exe') -Destination $setup -Force
+  $setupFiles += $setup
 }
 
-if (Test-Path -LiteralPath $publishRoot) {
-  Remove-Item -LiteralPath $publishRoot -Recurse -Force
-}
-
-$makensisCommand = Get-Command makensis.exe -ErrorAction SilentlyContinue
-$makensisPath = if ($makensisCommand) { $makensisCommand.Source } else { $null }
-if (-not $makensisPath) {
-  $knownNsis = @(
-    (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'),
-    (Join-Path $env:ProgramFiles 'NSIS\makensis.exe')
-  ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
-  if ($knownNsis) { $makensisPath = $knownNsis }
-}
-
-$setupFiles = @()
-if ($makensisPath) {
-  foreach ($runtime in $runtimes) {
-    $architecture = $runtime.Replace('win-', '')
-    $portable = Join-Path $portableOutput "Dirvexa-$Version-$runtime-portable.exe"
-    $setup = Join-Path $installersOutput "Dirvexa-Setup-$Version-$runtime.exe"
-    & $makensisPath /V2 "/DAPP_VERSION=$Version" "/DAPP_FILE_VERSION=$fileVersion" `
-      "/DAPP_ARCH=$architecture" "/DAPP_EXE=$portable" "/DAPP_ICON=$appIcon" `
-      "/DOUTPUT_FILE=$setup" $installerScript
-    if ($LASTEXITCODE -ne 0) { throw "NSIS setup failed for $runtime." }
-    $setupFiles += $setup
+} finally {
+  $resolvedStaging = [System.IO.Path]::GetFullPath($publishRoot)
+  if (-not $resolvedStaging.StartsWith($temporaryRoot.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "Unsafe temporary cleanup target: $resolvedStaging"
   }
-} else {
-  Write-Warning 'NSIS was not found. Portable builds were created; setup builds were skipped.'
+  if (Test-Path -LiteralPath $resolvedStaging) {
+    Remove-Item -LiteralPath $resolvedStaging -Recurse -Force
+  }
 }
 
 $allFiles = @($portableFiles + $setupFiles)
@@ -168,7 +180,20 @@ $versionedArtifacts = Get-ChildItem -LiteralPath $windowsOutput -Recurse -File |
   }
 }
 $previousVersion = $null
+function Test-CompleteGeneration($candidateVersion) {
+  foreach ($runtime in $runtimes) {
+    foreach ($name in @("Dirvexa-$candidateVersion-$runtime-portable.exe", "Dirvexa-Setup-$candidateVersion-$runtime.exe")) {
+      $binary = @($versionedArtifacts | Where-Object { $_.File.Name -eq $name })
+      $sidecar = @($versionedArtifacts | Where-Object { $_.File.Name -eq "$name.sha256" })
+      if ($binary.Count -ne 1 -or $sidecar.Count -ne 1) { return $false }
+      $expected = (Get-Content -LiteralPath $sidecar[0].File.FullName -Raw).Split(' ')[0]
+      if ((Get-FileHash -LiteralPath $binary[0].File.FullName -Algorithm SHA256).Hash -ne $expected) { return $false }
+    }
+  }
+  return $true
+}
 foreach ($candidate in ($versionedArtifacts.Version | Sort-Object Value -Unique)) {
+  if (-not (Test-CompleteGeneration $candidate.Value)) { continue }
   if ((Compare-SemanticVersion $candidate $currentSemanticVersion) -ge 0) { continue }
   if ($null -eq $previousVersion -or (Compare-SemanticVersion $candidate $previousVersion) -gt 0) {
     $previousVersion = $candidate
@@ -219,10 +244,6 @@ $guide = @(
   'Checksums contains optional SHA-256 files for download verification.',
   'Use the highest version number; the immediately previous version is kept only for rollback.'
 )
-if (-not $makensisPath) {
-  $guide += ''
-  $guide += 'Installers were not generated because NSIS was unavailable for this build.'
-}
 Set-Content -LiteralPath (Join-Path $windowsOutput 'README.txt') -Value $guide -Encoding utf8
 
 Write-Output "Artifacts: $windowsOutput"

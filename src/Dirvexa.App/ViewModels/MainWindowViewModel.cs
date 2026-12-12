@@ -34,6 +34,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
   private CancellationTokenSource? _scanCancellation;
   private Task<ScanOutcome>? _activeScanTask;
   private CancelDisposition _cancelDisposition;
+  private bool _openingSnapshot;
   private object _scanWorkspace;
   private TaskCompletionSource<DialogChoice>? _dialogCompletion;
 
@@ -67,6 +68,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
       applyTheme,
       ConfirmAsync,
       log);
+    History.SnapshotsRemoved += OnSnapshotsRemoved;
+    Settings.HistoryCleared += () =>
+    {
+      History.Forget(null);
+      OnSnapshotsRemoved(null);
+    };
     _scanWorkspace = ScanLanding;
     _currentPage = ScanLanding;
   }
@@ -76,6 +83,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
   public HistoryViewModel History { get; }
   public SettingsViewModel Settings { get; }
 
+  [ObservableProperty] private bool _isInitializing = true;
+  [ObservableProperty] private bool _isReady;
   [ObservableProperty] private object _currentPage;
   [ObservableProperty] private NavigationSection _currentSection = NavigationSection.Scan;
   [ObservableProperty] private bool _isScanRunning;
@@ -112,14 +121,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
   {
     try
     {
-      await _repository.EnforceRetentionAsync(20);
+      await _repository.InitializeAsync();
+      if (_repository is SqliteScanRepository sqlite) await sqlite.RecoverInterruptedScansAsync();
+      await _repository.EnforceRetentionAsync(SqliteScanRepository.HistoryLimit);
       await Task.WhenAll(ScanLanding.ReloadAsync(), Settings.ReloadAsync());
+      IsReady = true;
     }
     catch (Exception exception)
     {
       await _log.WriteAsync("Application initialization failed.", exception);
-      ScanLanding.ErrorMessage = "Dirvexa could not load its saved scan history.";
+      ScanLanding.ErrorMessage = "Dirvexa could not load its saved scan history. Restart the app to try again.";
     }
+    finally { IsInitializing = false; }
   }
 
   [RelayCommand]
@@ -132,17 +145,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
   [RelayCommand]
   private async Task NavigateHistoryAsync()
   {
-    await History.ReloadAsync();
     CurrentSection = NavigationSection.History;
     CurrentPage = History;
+    await History.ReloadAsync();
   }
 
   [RelayCommand]
   private async Task NavigateSettingsAsync()
   {
-    await Settings.ReloadAsync();
     CurrentSection = NavigationSection.Settings;
     CurrentPage = Settings;
+    await Settings.ReloadAsync();
   }
 
   public async Task<bool> HandleCloseRequestAsync()
@@ -159,7 +172,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     if (choice == DialogChoice.Cancel) return false;
     _cancelDisposition = choice == DialogChoice.Primary ? CancelDisposition.Keep : CancelDisposition.Discard;
     _scanCancellation?.Cancel();
-    if (_activeScanTask is not null) await _activeScanTask;
+    // Wait for discard/retention and UI completion, not only filesystem traversal.
+    if (ScanLanding.StartCommand.ExecutionTask is { } completion) await completion;
     return true;
   }
 
@@ -174,8 +188,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
   private async Task StartScanAsync(string input)
   {
-    if (IsScanRunning) return;
-    var validation = PathValidator.ValidateLocalDirectory(input);
+    if (IsScanRunning || !IsReady || _openingSnapshot) return;
+    var validation = await Task.Run(() => PathValidator.ValidateLocalDirectory(input));
+    if (IsScanRunning || _openingSnapshot || !ReferenceEquals(_scanWorkspace, ScanLanding)) return;
     if (!validation.IsValid || validation.NormalizedPath is null)
     {
       ScanLanding.ErrorMessage = validation.Error ?? "Choose a valid local folder.";
@@ -207,10 +222,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
       }
       else
       {
-        await _repository.EnforceRetentionAsync(20);
+        await _repository.EnforceRetentionAsync(SqliteScanRepository.HistoryLimit);
         await Results.LoadAsync(outcome.ScanId);
-        _scanWorkspace = Results;
-        if (ReferenceEquals(CurrentPage, progressPage)) CurrentPage = Results;
+        _scanWorkspace = Results.ScanId == outcome.ScanId ? Results : ScanLanding;
+        if (ReferenceEquals(CurrentPage, progressPage)) CurrentPage = _scanWorkspace;
         await ScanLanding.ReloadAsync();
       }
     }
@@ -228,7 +243,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
       _scanCancellation.Dispose();
       _scanCancellation = null;
       _cancelDisposition = CancelDisposition.None;
-      await Settings.ReloadAsync();
+      if (CurrentSection == NavigationSection.History) await History.ReloadAsync();
+      if (CurrentSection == NavigationSection.Settings) await Settings.ReloadAsync();
     }
   }
 
@@ -250,18 +266,37 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
   private async Task OpenScanAsync(Guid scanId)
   {
-    await Results.LoadAsync(scanId);
+    if (IsScanRunning) { NavigateScan(); return; }
+    if (_openingSnapshot) return;
+    _openingSnapshot = true;
     _scanWorkspace = Results;
     CurrentSection = NavigationSection.Scan;
     CurrentPage = Results;
+    try { await Results.LoadAsync(scanId); }
+    catch (Exception exception)
+    {
+      await _log.WriteAsync("Could not open saved results.", exception);
+      await ShowDialogAsync("Snapshot unavailable", "This snapshot could not be loaded. Refresh history and try again.", "OK", "", "Close", false, false);
+      _scanWorkspace = ScanLanding;
+      if (ReferenceEquals(CurrentPage, Results)) CurrentPage = ScanLanding;
+    }
+    finally { _openingSnapshot = false; }
   }
 
-  private async Task NewScanAsync()
+  private void OnSnapshotsRemoved(Guid? scanId)
   {
-    await ScanLanding.ReloadAsync();
-    _scanWorkspace = ScanLanding;
-    CurrentSection = NavigationSection.Scan;
-    CurrentPage = ScanLanding;
+    ScanLanding.Forget(scanId);
+    if (scanId.HasValue && scanId != Results.ScanId) return;
+    Results.Reset();
+    if (ReferenceEquals(_scanWorkspace, Results)) _scanWorkspace = ScanLanding;
+    if (ReferenceEquals(CurrentPage, Results)) CurrentPage = ScanLanding;
+  }
+
+  private Task NewScanAsync()
+  {
+    if (!IsScanRunning && !_openingSnapshot) _scanWorkspace = ScanLanding;
+    NavigateScan();
+    return Task.CompletedTask;
   }
 
   private async Task<bool> ConfirmAsync(string title, string message)

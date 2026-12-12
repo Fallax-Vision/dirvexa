@@ -25,6 +25,7 @@
           CornerRadius="12"
           ClipToBounds="True">
     <Grid RowDefinitions="42,44,*">
+      <Grid Grid.RowSpan="3" RowDefinitions="42,44,*" IsEnabled="{Binding !IsDialogOpen}">
       <Border Grid.Row="0"
               Background="{DynamicResource ChromeBrush}"
               BorderBrush="{DynamicResource BorderBrush}"
@@ -52,7 +53,7 @@
         </Grid>
       </Border>
 
-      <Border Grid.Row="1"
+      <Border Grid.Row="1" IsEnabled="{Binding IsReady}"
               Background="{DynamicResource ChromeBrush}"
               BorderBrush="{DynamicResource BorderBrush}"
               BorderThickness="0,0,0,1">
@@ -90,17 +91,22 @@
             <StackPanel Orientation="Horizontal" Spacing="6">
               <ProgressBar Width="22" Height="3" IsIndeterminate="True" Classes="scan-progress"
                            VerticalAlignment="Center" />
-              <TextBlock Text="Scanning" Foreground="{DynamicResource AccentBrush}" FontSize="10"
+              <TextBlock Text="Scanning" Foreground="{DynamicResource AccentBrush}" FontSize="12"
                          FontWeight="SemiBold" VerticalAlignment="Center" />
             </StackPanel>
           </Border>
         </Grid>
       </Border>
 
-      <ContentControl Grid.Row="2" Content="{Binding CurrentPage}" />
+      <ContentControl Grid.Row="2" Content="{Binding CurrentPage}" IsEnabled="{Binding IsReady}" />
+      <StackPanel Grid.Row="2" IsVisible="{Binding IsInitializing}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+        <TextBlock Text="Loading your workspace…" />
+        <ProgressBar Width="240" IsIndeterminate="True" Classes="scan-progress" />
+      </StackPanel>
+      </Grid>
 
       <Border Grid.RowSpan="3" Background="#B0000000" IsVisible="{Binding IsDialogOpen}" ZIndex="100">
-        <Border Classes="card dialog-card" Width="420" Padding="22"
+        <Border Classes="card dialog-card" Width="480" MaxWidth="640" Margin="24" Padding="24" KeyboardNavigation.TabNavigation="Cycle"
                 HorizontalAlignment="Center" VerticalAlignment="Center">
           <StackPanel Spacing="18">
             <StackPanel Spacing="6">
@@ -109,7 +115,7 @@
                          TextWrapping="Wrap" LineHeight="19" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Right">
-              <Button MinWidth="92" Content="{Binding DialogCancelText}" Command="{Binding ChooseDialogCancelCommand}" />
+              <Button x:Name="DialogCancelButton" MinWidth="110" Content="{Binding DialogCancelText}" Command="{Binding ChooseDialogCancelCommand}" />
               <Button Content="{Binding DialogSecondaryText}" Classes="danger"
                       MinWidth="92"
                       IsVisible="{Binding HasDialogSecondary}"

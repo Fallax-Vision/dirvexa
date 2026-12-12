@@ -9,4 +9,10 @@ artifacts/
 *.snupkg
 TestResults/
 coverage/
-/AGENTS.md
+*.log
+*.bak
+*.backup
+*.db
+*.db-wal
+*.db-shm
+backups/

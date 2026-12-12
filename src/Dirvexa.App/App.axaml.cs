@@ -23,7 +23,6 @@ public partial class App : Application
       var log = new AppLog(paths);
       var settingsService = new AppSettingsService(paths);
       var repository = new SqliteScanRepository(paths);
-      repository.InitializeAsync().GetAwaiter().GetResult();
       var settings = settingsService.Load();
       ApplyTheme(settings.Theme);
 
@@ -68,7 +67,7 @@ public partial class App : Application
         log);
       window = new MainWindow { DataContext = viewModel };
       desktop.MainWindow = window;
-      _ = viewModel.InitializeAsync();
+      window.Opened += async (_, _) => await viewModel.InitializeAsync();
     }
 
     base.OnFrameworkInitializationCompleted();

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\Dirvexa.App\Assets\Dirvexa.ico</ApplicationIcon>
+    <AssemblyName>Dirvexa.Setup</AssemblyName>
+    <RootNamespace>Dirvexa.Setup</RootNamespace>
+    <Product>Dirvexa</Product>
+    <Description>Modern per-user setup and launcher for Dirvexa.</Description>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PayloadPath)' != '' and Exists('$(PayloadPath)')">
+    <EmbeddedResource Include="$(PayloadPath)" LogicalName="Dirvexa.payload.zip" />
+  </ItemGroup>
+</Project>

@@ -1,85 +1,72 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Dirvexa.App.ViewModels"
-             xmlns:icons="using:FluentIcons.Avalonia"
              x:Class="Dirvexa.App.Views.SettingsView"
              x:DataType="vm:SettingsViewModel">
   <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-    <Grid MaxWidth="720" Margin="24" VerticalAlignment="Center">
-      <Border Classes="card" Padding="24">
-        <StackPanel Spacing="20">
-          <TextBlock Text="Settings" Classes="page-title" HorizontalAlignment="Center" />
-
-          <Border Classes="subtle-card" Padding="14" MinHeight="66">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
-              <StackPanel Spacing="3" VerticalAlignment="Center">
-                <TextBlock Text="Theme" FontWeight="Bold" />
-                <TextBlock Text="System follows the Windows appearance setting." Classes="muted" FontSize="10" />
-              </StackPanel>
-              <Border Grid.Column="1" Width="222" Background="{DynamicResource SurfaceBrush}"
-                      BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="3">
-                <UniformGrid Columns="3">
-                  <ToggleButton Classes="segment" Content="System" IsChecked="{Binding IsSystemTheme, Mode=OneWay}"
-                                Command="{Binding SetThemeCommand}" CommandParameter="System" />
-                  <ToggleButton Classes="segment" Content="Light" IsChecked="{Binding IsLightTheme, Mode=OneWay}"
-                                Command="{Binding SetThemeCommand}" CommandParameter="Light" />
-                  <ToggleButton Classes="segment" Content="Dark" IsChecked="{Binding IsDarkTheme, Mode=OneWay}"
-                                Command="{Binding SetThemeCommand}" CommandParameter="Dark" />
-                </UniformGrid>
-              </Border>
-            </Grid>
-          </Border>
-
-          <Border Classes="subtle-card" Padding="14" MinHeight="76">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
-              <StackPanel Spacing="3" VerticalAlignment="Center">
-                <TextBlock Text="App updates" FontWeight="Bold" />
-                <TextBlock Text="{Binding VersionLabel}" Classes="muted" FontSize="10" />
-                <TextBlock Text="{Binding UpdateMessage}" Classes="muted" FontSize="9" TextWrapping="Wrap" />
-              </StackPanel>
-              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <Button Classes="link" Content="View release" Command="{Binding OpenReleaseCommand}"
-                        IsVisible="{Binding HasReleaseLink}" />
-                <Button MinWidth="124" Content="Check for Updates" Command="{Binding CheckForUpdatesCommand}"
-                        IsEnabled="{Binding !IsCheckingForUpdates}" />
-              </StackPanel>
-            </Grid>
-          </Border>
-
-          <StackPanel Spacing="6">
-            <Grid ColumnDefinitions="*,Auto" Margin="3,0">
-              <TextBlock Text="Local scan data" FontWeight="Bold" />
-              <TextBlock Grid.Column="1" Text="{Binding StorageUsed}" FontWeight="Bold" />
-            </Grid>
-            <Border Classes="subtle-card" Padding="12" MinHeight="60">
-              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
-                <icons:FluentIcon Icon="Folder" IconVariant="Regular" FontSize="15"
-                                  Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                <StackPanel Grid.Column="1" Spacing="2">
-                  <TextBlock Text="Data folder" Classes="muted" FontSize="9" />
-                  <TextBlock Text="{Binding DataFolder}" FontSize="10" TextTrimming="CharacterEllipsis"
-                             ToolTip.Tip="{Binding DataFolder}" />
-                </StackPanel>
-              </Grid>
-            </Border>
-            <Border Classes="subtle-card" Padding="12" MinHeight="60">
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="2">
-                  <TextBlock Text="History retention" FontWeight="SemiBold" FontSize="10" />
-                  <TextBlock Text="Newest complete or partial snapshots" Classes="muted" FontSize="9" />
-                </StackPanel>
-                <TextBlock Grid.Column="1" Text="20 scans" FontWeight="Bold" VerticalAlignment="Center" />
-              </Grid>
-            </Border>
+    <StackPanel MaxWidth="720" Margin="20" Spacing="12">
+      <TextBlock Text="Settings" Classes="page-title" />
+      <Border Classes="card" Padding="18">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24">
+          <StackPanel Spacing="5" VerticalAlignment="Center">
+            <TextBlock Text="Appearance" Classes="section-title" />
+            <TextBlock Text="System follows your Windows theme." Classes="muted" FontSize="12" TextWrapping="Wrap" />
           </StackPanel>
-
-          <Border Height="1" Background="{DynamicResource BorderBrush}" />
-          <Grid ColumnDefinitions="*,Auto">
-            <TextBlock Text="Clearing history never changes scanned files." Classes="muted" FontSize="10" VerticalAlignment="Center" />
-            <Button Grid.Column="1" Classes="danger" Content="Clear History" Command="{Binding ClearHistoryCommand}" />
+          <Border Grid.Column="1" Background="{DynamicResource SurfaceAltBrush}" CornerRadius="8" Padding="3" VerticalAlignment="Center">
+            <UniformGrid Columns="3" Width="240">
+              <ToggleButton Classes="segment" Content="System" IsChecked="{Binding IsSystemTheme, Mode=OneWay}"
+                            Command="{Binding SetThemeCommand}" CommandParameter="System" AutomationProperties.Name="Use system theme" />
+              <ToggleButton Classes="segment" Content="Light" IsChecked="{Binding IsLightTheme, Mode=OneWay}"
+                            Command="{Binding SetThemeCommand}" CommandParameter="Light" AutomationProperties.Name="Use light theme" />
+              <ToggleButton Classes="segment" Content="Dark" IsChecked="{Binding IsDarkTheme, Mode=OneWay}"
+                            Command="{Binding SetThemeCommand}" CommandParameter="Dark" AutomationProperties.Name="Use dark theme" />
+            </UniformGrid>
+          </Border>
+        </Grid>
+      </Border>
+      <Border Classes="card" Padding="18">
+        <StackPanel Spacing="12">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24">
+            <StackPanel Spacing="5" VerticalAlignment="Center">
+              <TextBlock Text="App updates" Classes="section-title" />
+              <TextBlock Text="{Binding VersionLabel}" Classes="muted" FontSize="12" />
+            </StackPanel>
+            <Button Grid.Column="1" Content="Check for updates" Command="{Binding CheckForUpdatesCommand}" VerticalAlignment="Center" />
           </Grid>
+          <ProgressBar IsVisible="{Binding IsCheckingForUpdates}" IsIndeterminate="True" Classes="scan-progress" />
+          <TextBlock Text="{Binding UpdateMessage}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+          <Button Classes="link" Content="View release on GitHub" Command="{Binding OpenReleaseCommand}" IsVisible="{Binding HasReleaseLink}" HorizontalAlignment="Left" />
         </StackPanel>
       </Border>
-    </Grid>
+      <Border Classes="card" Padding="18">
+        <StackPanel Spacing="12">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="Local scan data" Classes="section-title" />
+            <TextBlock Grid.Column="1" Text="{Binding StorageUsed}" FontWeight="SemiBold" VerticalAlignment="Center" />
+          </Grid>
+          <StackPanel Spacing="5">
+            <TextBlock Text="Data folder" Classes="muted" FontSize="12" />
+            <TextBlock Text="{Binding DataFolder}" FontSize="12" TextWrapping="Wrap" />
+          </StackPanel>
+          <Border Classes="subtle-card" Padding="12">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="4">
+                <TextBlock Text="History retention" FontWeight="SemiBold" />
+                <TextBlock Text="Older snapshots are removed automatically." Classes="muted" FontSize="12" TextWrapping="Wrap" />
+              </StackPanel>
+              <TextBlock Grid.Column="1" Text="5 scans" FontWeight="Bold" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+          <TextBlock Text="Diagnostics: up to 3 files, 1 MB each. Scanned files are never changed." Classes="muted" FontSize="12" TextWrapping="Wrap" />
+          <Border Height="1" Background="{DynamicResource BorderBrush}" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24">
+            <TextBlock Text="Remove saved snapshots from this device." Classes="muted" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+            <Button Grid.Column="1" Classes="danger" Content="Clear history" Command="{Binding ClearHistoryCommand}" />
+          </Grid>
+          <ProgressBar IsVisible="{Binding IsClearing}" IsIndeterminate="True" Classes="scan-progress" />
+          <TextBlock Text="{Binding StorageMessage}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
   </ScrollViewer>
 </UserControl>

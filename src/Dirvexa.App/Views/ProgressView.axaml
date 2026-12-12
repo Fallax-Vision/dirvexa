@@ -9,19 +9,19 @@
         <TextBlock Text="Scan Progress" Classes="page-title" HorizontalAlignment="Center" />
 
         <StackPanel Spacing="8">
-          <TextBlock Text="{Binding RootPath}" Classes="muted" FontSize="10" FontWeight="SemiBold"
+          <TextBlock Text="{Binding RootPath}" Classes="muted" FontSize="12" FontWeight="SemiBold"
                      TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding RootPath}" />
           <ProgressBar IsIndeterminate="True" Classes="scan-progress" Height="8" />
-          <TextBlock Text="{Binding CurrentPath}" Classes="muted" FontSize="9"
+          <TextBlock Text="{Binding CurrentPath}" Classes="muted" FontSize="11"
                      TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding CurrentPath}" />
         </StackPanel>
 
         <UniformGrid Columns="5" Margin="-3,0">
-          <Border Classes="metric-tile" Margin="3,0"><StackPanel Spacing="2"><TextBlock Text="Files" Classes="muted" FontSize="9" /><TextBlock Text="{Binding Files}" FontWeight="Bold" /></StackPanel></Border>
-          <Border Classes="metric-tile" Margin="3,0"><StackPanel Spacing="2"><TextBlock Text="Folders" Classes="muted" FontSize="9" /><TextBlock Text="{Binding Folders}" FontWeight="Bold" /></StackPanel></Border>
-          <Border Classes="metric-tile" Margin="3,0"><StackPanel Spacing="2"><TextBlock Text="Logical size" Classes="muted" FontSize="9" /><TextBlock Text="{Binding Size}" FontWeight="Bold" /></StackPanel></Border>
-          <Border Classes="metric-tile" Margin="3,0"><StackPanel Spacing="2"><TextBlock Text="Skipped" Classes="muted" FontSize="9" /><TextBlock Text="{Binding Issues}" FontWeight="Bold" /></StackPanel></Border>
-          <Border Classes="metric-tile" Margin="3,0"><StackPanel Spacing="2"><TextBlock Text="Elapsed" Classes="muted" FontSize="9" /><TextBlock Text="{Binding Elapsed}" FontWeight="Bold" /></StackPanel></Border>
+          <Border Classes="metric-tile" Margin="3,0"><StackPanel Spacing="2"><TextBlock Text="Files" Classes="muted" FontSize="11" /><TextBlock Text="{Binding Files}" FontWeight="Bold" /></StackPanel></Border>
+          <Border Classes="metric-tile" Margin="3,0"><StackPanel Spacing="2"><TextBlock Text="Folders" Classes="muted" FontSize="11" /><TextBlock Text="{Binding Folders}" FontWeight="Bold" /></StackPanel></Border>
+          <Border Classes="metric-tile" Margin="3,0"><StackPanel Spacing="2"><TextBlock Text="Logical size" Classes="muted" FontSize="11" /><TextBlock Text="{Binding Size}" FontWeight="Bold" /></StackPanel></Border>
+          <Border Classes="metric-tile" Margin="3,0"><StackPanel Spacing="2"><TextBlock Text="Skipped" Classes="muted" FontSize="11" /><TextBlock Text="{Binding Issues}" FontWeight="Bold" /></StackPanel></Border>
+          <Border Classes="metric-tile" Margin="3,0"><StackPanel Spacing="2"><TextBlock Text="Elapsed" Classes="muted" FontSize="11" /><TextBlock Text="{Binding Elapsed}" FontWeight="Bold" /></StackPanel></Border>
         </UniformGrid>
 
         <Button Classes="danger" Content="Cancel Scan" Command="{Binding CancelCommand}"

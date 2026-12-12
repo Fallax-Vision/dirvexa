@@ -39,6 +39,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     _selectedTheme = settingsService.Load().Theme;
   }
 
+  internal event Action? HistoryCleared;
+
   public string DataFolder { get; }
   public string VersionLabel { get; }
 
@@ -46,7 +48,7 @@ public sealed partial class SettingsViewModel : ObservableObject
   private ThemePreference _selectedTheme;
 
   [ObservableProperty]
-  private string _storageUsed = "0 B";
+  private string _storageUsed = "Loading…";
 
   [ObservableProperty]
   [NotifyPropertyChangedFor(nameof(HasReleaseLink))]
@@ -87,10 +89,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     _ = SaveThemeAsync(value);
   }
 
-  public Task ReloadAsync()
+  [ObservableProperty] private string _storageMessage = string.Empty;
+  [ObservableProperty] private bool _isClearing;
+
+  public async Task ReloadAsync()
   {
-    StorageUsed = ByteFormatter.Format(_repository.GetStorageSizeBytes());
-    return Task.CompletedTask;
+    StorageUsed = ByteFormatter.Format(await Task.Run(_repository.GetStorageSizeBytes));
   }
 
   [RelayCommand]
@@ -106,8 +110,21 @@ public sealed partial class SettingsViewModel : ObservableObject
   private async Task ClearHistoryAsync()
   {
     if (!await _confirm("Clear scan history?", "All saved snapshots will be removed and the local database will be compacted.")) return;
-    await _repository.ClearHistoryAsync();
-    await ReloadAsync();
+    IsClearing = true;
+    StorageMessage = "Clearing saved snapshots…";
+    try
+    {
+      await _repository.ClearHistoryAsync();
+      HistoryCleared?.Invoke();
+      await ReloadAsync();
+      StorageMessage = "Saved history cleared. Active scans are preserved.";
+    }
+    catch (Exception exception)
+    {
+      StorageMessage = "History could not be cleared. Try again when the scan finishes.";
+      await _log.WriteAsync("Could not clear history.", exception);
+    }
+    finally { IsClearing = false; }
   }
 
   [RelayCommand(AllowConcurrentExecutions = false)]
@@ -148,6 +165,10 @@ public sealed partial class SettingsViewModel : ObservableObject
   private async Task SaveThemeAsync(ThemePreference value)
   {
     try { await _settingsService.SaveAsync(new AppSettings(value)); }
-    catch (Exception exception) { await _log.WriteAsync("Could not save the theme preference.", exception); }
+    catch (Exception exception)
+    {
+      StorageMessage = "Theme applied, but could not be saved. Try selecting it again.";
+      await _log.WriteAsync("Could not save the theme preference.", exception);
+    }
   }
 }
