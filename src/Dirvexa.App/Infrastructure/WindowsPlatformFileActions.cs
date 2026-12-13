@@ -8,15 +8,38 @@ namespace Dirvexa.App.Infrastructure;
 
 public sealed class WindowsPlatformFileActions(Func<Window?> getWindow) : IPlatformFileActions
 {
-  public async Task<string?> PickCsvPathAsync()
+  public Task<IReadOnlyList<DriveSpace>> GetLocalDrivesAsync() =>
+    Task.Run<IReadOnlyList<DriveSpace>>(() =>
+    {
+      var drives = new List<DriveSpace>();
+      foreach (var drive in DriveInfo.GetDrives())
+      {
+        try
+        {
+          if (drive.DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram) || !drive.IsReady) continue;
+          var capacity = drive.TotalSize;
+          if (capacity > 0) drives.Add(new(drive.Name, capacity, Math.Clamp(drive.TotalFreeSpace, 0, capacity)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+          // Removable media may disappear between enumeration and the space query.
+        }
+      }
+      return drives;
+    });
+
+  public Task<string?> PickCsvPathAsync() => PickExportPathAsync("csv", "Export all matching rows to a new local CSV file");
+  public Task<string?> PickPdfPathAsync() => PickExportPathAsync("pdf", "Save full snapshot report as a new local PDF");
+
+  private async Task<string?> PickExportPathAsync(string extension, string title)
   {
     var window = getWindow() ?? throw new InvalidOperationException();
     var file = await window.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
     {
-      Title = "Export all matching rows to a new local CSV file",
-      SuggestedFileName = $"Dirvexa-{DateTime.Now:yyyyMMdd-HHmmss}.csv",
-      DefaultExtension = "csv",
-      FileTypeChoices = [new FilePickerFileType("CSV file") { Patterns = ["*.csv"] }]
+      Title = title,
+      SuggestedFileName = $"Dirvexa-{DateTime.Now:yyyyMMdd-HHmmss}.{extension}",
+      DefaultExtension = extension,
+      FileTypeChoices = [new FilePickerFileType($"{extension.ToUpperInvariant()} file") { Patterns = [$"*.{extension}"] }]
     });
     if (file is null) return null;
     using (file) return file.TryGetLocalPath() ?? throw new IOException();

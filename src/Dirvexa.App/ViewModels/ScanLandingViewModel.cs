@@ -5,12 +5,19 @@ using Dirvexa.Core;
 
 namespace Dirvexa.App.ViewModels;
 
+public sealed record DriveRow(DriveSpace Drive)
+{
+  public string Label => $"{Drive.Root}    {ByteFormatter.Format(Drive.Used)} used of {ByteFormatter.Format(Drive.Capacity)}";
+  public string Free => $"{ByteFormatter.Format(Drive.Free)} free";
+}
+
 public sealed partial class ScanLandingViewModel(
   IScanRepository repository,
   Func<Task<string?>> pickFolder,
   Func<string, Task> startScan,
   Func<Guid, Task> openScan,
-  Func<Task> showHistory) : ObservableObject
+  Func<Task> showHistory,
+  IPlatformFileActions fileActions) : ObservableObject
 {
   public ObservableCollection<ScanListItemViewModel> RecentScans { get; } = [];
 
@@ -27,6 +34,36 @@ public sealed partial class ScanLandingViewModel(
   public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
 
   partial void OnErrorMessageChanged(string value) => OnPropertyChanged(nameof(HasError));
+
+  [ObservableProperty] private IReadOnlyList<DriveRow> _drives = [];
+  [ObservableProperty] private string _driveButton = "Local drives";
+
+  [RelayCommand]
+  private async Task ToggleDrivesAsync()
+  {
+    ErrorMessage = "";
+    if (Drives.Count > 0)
+    {
+      Drives = [];
+      DriveButton = "Local drives";
+      return;
+    }
+    DriveButton = "Checking…";
+    try
+    {
+      Drives = (await fileActions.GetLocalDrivesAsync()).Select(d => new DriveRow(d)).ToArray();
+      if (Drives.Count == 0) ErrorMessage = "No ready local drives found. Check your drives and try again.";
+    }
+    catch (Exception) { ErrorMessage = "Could not read disk space. Choose Local drives to retry."; }
+    finally { DriveButton = Drives.Count > 0 ? "Hide drives" : "Local drives"; }
+  }
+
+  [RelayCommand]
+  private void ChooseDrive(DriveRow row)
+  {
+    PathInput = row.Drive.Root;
+    ErrorMessage = "";
+  }
 
   private long _loadGeneration;
 

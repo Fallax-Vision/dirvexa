@@ -23,6 +23,15 @@ public sealed record ComparisonRow(string Label, long? Before, long? After, stri
     (value > 0 ? "+" : value < 0 ? "−" : "") + ByteFormatter.Format(Math.Abs(value));
 }
 
+public sealed record GrowthPoint(ScanRecord Scan, long? Previous, long Peak)
+{
+  public string Date => $"{Scan.CompletedAt?.ToLocalTime():MMM d, yyyy · HH:mm:ss}";
+  public bool Incomplete => Scan.Status != ScanStatus.Completed || Scan.Totals.IssueCount > 0;
+  public string Size => ByteFormatter.Format(Scan.Totals.TotalBytes);
+  public double Fraction => Peak == 0 ? 0 : (double)Scan.Totals.TotalBytes / Peak;
+  public string Difference => Previous.HasValue ? ComparisonRow.SignedBytes(Scan.Totals.TotalBytes - Previous.Value) : "Baseline";
+}
+
 public sealed partial class ComparisonViewModel : ObservableObject
 {
   private readonly IScanRepository _repository;
@@ -44,7 +53,12 @@ public sealed partial class ComparisonViewModel : ObservableObject
   [ObservableProperty] private string _warning = "";
   [ObservableProperty] private string _message = "";
   [ObservableProperty] private bool _canCompareFiles;
-  [ObservableProperty] private bool _showFiles;
+  [ObservableProperty, NotifyPropertyChangedFor(nameof(IsCategory), nameof(IsFileList))] private bool _showFiles;
+  [ObservableProperty, NotifyPropertyChangedFor(nameof(IsFileList))] private bool _showFolders;
+  [ObservableProperty, NotifyPropertyChangedFor(nameof(IsCategory))] private bool _showTrend;
+  [ObservableProperty] private IReadOnlyList<GrowthPoint> _trend = [];
+  public bool IsCategory => !ShowFiles && !ShowTrend;
+  public bool IsFileList => ShowFiles && !ShowFolders;
   [ObservableProperty] private bool _isLoading;
   [ObservableProperty] private bool _hasNext;
   [ObservableProperty] private int _page = 1;
@@ -57,7 +71,11 @@ public sealed partial class ComparisonViewModel : ObservableObject
   partial void OnWarningChanged(string value) => OnPropertyChanged(nameof(HasWarning));
   partial void OnMessageChanged(string value) => OnPropertyChanged(nameof(HasMessage));
   partial void OnBeforeChanged(SnapshotChoice? value) => Refresh();
-  partial void OnAfterChanged(SnapshotChoice? value) => Refresh();
+  partial void OnAfterChanged(SnapshotChoice? value)
+  {
+    if (ShowTrend && value is not null) Chart();
+    else Refresh();
+  }
 
   private static bool SameRoot(ScanRecord first, ScanRecord second) =>
     string.Equals(first.RootPath, second.RootPath, StringComparison.OrdinalIgnoreCase);
@@ -76,7 +94,7 @@ public sealed partial class ComparisonViewModel : ObservableObject
   {
     Cancel();
     Page = 1;
-    ShowFiles = HasNext = CanCompareFiles = false;
+    ShowFolders = ShowTrend = ShowFiles = HasNext = CanCompareFiles = false;
     Message = Warning = Summary = "";
     Rows = [];
     if (Before?.Scan is not { } first || After?.Scan is not { } second || first.Id == second.Id)
@@ -91,7 +109,7 @@ public sealed partial class ComparisonViewModel : ObservableObject
       $"{ComparisonRow.SignedBytes(b.TotalBytes - a.TotalBytes)}   ·   " +
       $"{ChangeCount(b.FileCount - a.FileCount, "file")}   ·   {ChangeCount(b.FolderCount - a.FolderCount, "folder")}";
     CanCompareFiles = SameRoot(first, second);
-    if (!CanCompareFiles) Warning = "Different roots. File changes require scans of the same folder.";
+    if (!CanCompareFiles) Warning = "Different roots. File and folder changes require scans of the same folder.";
     if (first.Status != ScanStatus.Completed || second.Status != ScanStatus.Completed ||
         a.IssueCount > 0 || b.IssueCount > 0)
       Warning = (Warning + " Incomplete scans or skipped items can affect the differences.").Trim();
@@ -107,36 +125,60 @@ public sealed partial class ComparisonViewModel : ObservableObject
   private void Categories() => Refresh();
 
   [RelayCommand]
-  private Task FilesAsync() => LoadPageAsync(1);
+  private Task FilesAsync() => LoadPageAsync(1, false);
 
   [RelayCommand]
-  private Task PreviousAsync() => HasPrevious ? LoadPageAsync(Page - 1) : Task.CompletedTask;
+  private Task FoldersAsync() => LoadPageAsync(1, true);
 
   [RelayCommand]
-  private Task NextAsync() => HasNext ? LoadPageAsync(Page + 1) : Task.CompletedTask;
-
-  private async Task LoadPageAsync(int page)
+  private void Chart()
   {
-    if (!CanCompareFiles || IsLoading || Before is null || After is null) return;
+    if (After is null) return;
+    Refresh();
+    ShowTrend = true;
+    var scans = Choices.Reverse().Select(c => c.Scan).Where(s => SameRoot(s, After.Scan)).OrderBy(s => s.CompletedAt).ToArray();
+    var peak = scans.Max(s => s.Totals.TotalBytes);
+    Trend = scans.Select((s, i) => new GrowthPoint(s, i == 0 ? null : scans[i - 1].Totals.TotalBytes, peak)).ToArray();
+    Summary = "All saved scans for the “To” folder   ·   " +
+      ComparisonRow.SignedBytes(scans[^1].Totals.TotalBytes - scans[0].Totals.TotalBytes) + " overall";
+    Warning = Trend.Any(p => p.Incomplete) ? "Partial scans or skipped items may understate usage." : "";
+    Message = scans.Length < 2 ? "Scan this folder again to see growth." : "Changes are measured from the preceding scan.";
+  }
+
+  [RelayCommand]
+  private Task PreviousAsync() => HasPrevious ? LoadPageAsync(Page - 1, ShowFolders) : Task.CompletedTask;
+
+  [RelayCommand]
+  private Task NextAsync() => HasNext ? LoadPageAsync(Page + 1, ShowFolders) : Task.CompletedTask;
+
+  private async Task LoadPageAsync(int page, bool folders)
+  {
+    if (!CanCompareFiles || Before is null || After is null) return;
+    Refresh();
+    Rows = [];
+    ShowFolders = folders;
     using var request = new CancellationTokenSource();
     _pending = request;
     ShowFiles = IsLoading = true;
     Message = "";
     try
     {
-      var result = await _repository.GetFileChangesAsync(Before.Scan.Id, After.Scan.Id, page, request.Token);
+      var result = folders
+        ? await _repository.GetFolderGrowthAsync(Before.Scan.Id, After.Scan.Id, page, request.Token)
+        : await _repository.GetFileChangesAsync(Before.Scan.Id, After.Scan.Id, page, request.Token);
       if (request.IsCancellationRequested) return;
       Rows = result.Items.Select(item => new ComparisonRow(
         Path.GetRelativePath(After.Scan.RootPath, item.FullPath), item.Before, item.After, item.FullPath)).ToArray();
       Page = page;
       HasNext = result.HasMore;
-      if (Rows.Count == 0) Message = "No added, removed, or resized files.";
+      if (folders) Message = Rows.Count == 0 ? "No folders grew." : "Largest increases first. Parent sizes include subfolders.";
+      else if (Rows.Count == 0) Message = "No added, removed, or resized files.";
     }
     catch (Exception)
     {
       if (request.IsCancellationRequested) return;
       Refresh();
-      Message = "Could not compare files. Choose File changes to retry.";
+      Message = folders ? "Could not compare folders. Choose Folder growth to retry." : "Could not compare files. Choose File changes to retry.";
     }
     finally
     {

@@ -54,7 +54,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     _scanService = scanService;
     _repository = repository;
     _log = log;
-    ScanLanding = new ScanLandingViewModel(repository, pickFolder, StartScanAsync, OpenScanAsync, NavigateHistoryAsync);
+    ScanLanding = new ScanLandingViewModel(repository, pickFolder, StartScanAsync, OpenScanAsync, NavigateHistoryAsync, fileActions);
     Results = new ResultsViewModel(repository, fileActions, NewScanAsync, RescanAsync);
     History = new HistoryViewModel(repository, OpenScanAsync, ConfirmAsync, RescanAsync);
     Settings = new SettingsViewModel(
@@ -164,6 +164,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
       Results.ExportCsvCommand.Cancel();
       await export;
+    }
+    if (Results.ExportPdfCommand.ExecutionTask is { IsCompleted: false } report)
+    {
+      Results.ExportPdfCommand.Cancel();
+      await report;
     }
     if (!IsScanRunning) return true;
     var choice = await ShowDialogAsync(

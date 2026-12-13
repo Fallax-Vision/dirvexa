@@ -39,6 +39,15 @@ public sealed class UiBehaviorTests
       await vm.InitializeAsync();
       Assert.True(vm.IsReady);
       Capture(window, $"scan-{theme}");
+      await vm.ScanLanding.ToggleDrivesCommand.ExecuteAsync(null);
+      Assert.Equal(2, vm.ScanLanding.Drives.Count);
+      Assert.Equal(388L << 30, vm.ScanLanding.Drives[0].Drive.Used);
+      vm.ScanLanding.ChooseDriveCommand.Execute(vm.ScanLanding.Drives[1]);
+      Assert.Equal(@"D:\", vm.ScanLanding.PathInput);
+      Assert.False(fixture.Scanner.Started.Task.IsCompleted);
+      Capture(window, $"drives-{theme}");
+      await vm.ScanLanding.ToggleDrivesCommand.ExecuteAsync(null);
+      Assert.Empty(vm.ScanLanding.Drives);
       await vm.NavigateSettingsCommand.ExecuteAsync(null);
       Capture(window, $"settings-{theme}");
       Assert.Same(vm.Settings, vm.CurrentPage);
@@ -227,6 +236,22 @@ public sealed class UiBehaviorTests
       Assert.Equal("Added", compare.Rows[0].Change);
       Assert.Equal("Shrank", compare.Rows[1].Change);
       Capture(window, $"changes-{theme}");
+      await compare.FoldersCommand.ExecuteAsync(null);
+      Assert.Equal(1500, Assert.Single(compare.Rows).Delta);
+      Assert.Equal("nested", compare.Rows[0].Label);
+      Capture(window, $"growth-{theme}");
+      compare.ChartCommand.Execute(null);
+      Assert.Equal(new[] { older, newer }, compare.Trend.Select(p => p.Scan.Id));
+      Assert.True(compare.Trend[0].Incomplete);
+      Assert.Equal(1, compare.Trend[1].Fraction);
+      Assert.Equal(ComparisonRow.SignedBytes(1492), compare.Trend[1].Difference);
+      Capture(window, $"chart-{theme}");
+      compare.After = compare.Choices[^1];
+      Assert.True(compare.ShowTrend);
+      Assert.Equal(0, Assert.Single(compare.Trend).Fraction);
+      Assert.Contains("again", compare.Message);
+      compare.After = compare.Choices[0];
+      compare.CategoriesCommand.Execute(null);
       compare.Before = compare.Choices[^1];
       Assert.False(compare.CanCompareFiles);
       Assert.Contains("Different roots", compare.Warning);
@@ -293,6 +318,28 @@ public sealed class UiBehaviorTests
         finally { results.PropertyChanged -= Loaded; }
       }
 
+      await SwitchView(ResultMode.Treemap);
+      Assert.Equal(2, results.Tiles.Count);
+      Assert.False(results.CanExport);
+      Capture(window, $"map-{theme}");
+      var buttons = window.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("tile")).ToArray();
+      Assert.Equal(2, buttons.Length);
+      Assert.All(buttons, b => Assert.True(b.Bounds.Width >= 36 && b.Bounds.Height >= 36));
+      Assert.True(buttons[0].Focus());
+      await results.InspectTileCommand.ExecuteAsync(results.Tiles[0]);
+      Assert.Equal(sub, results.SelectedFolderPath);
+      Assert.Equal("large.jpg", Assert.Single(results.Tiles).Item.Name);
+      await results.FollowBreadcrumbCommand.ExecuteAsync(results.Breadcrumbs[0]);
+      Assert.True(results.IsMap);
+      await results.InspectTileCommand.ExecuteAsync(results.Tiles[1]);
+      Assert.Equal("small.txt", results.SelectedEntry?.Name);
+      fixture.Actions.PdfPath = Path.Combine(root, "report.pdf");
+      await results.ExportPdfCommand.ExecuteAsync(null);
+      Assert.Contains("Saved full", results.Notice);
+      Assert.True(File.Exists(fixture.Actions.PdfPath));
+      await results.ExportPdfCommand.ExecuteAsync(null);
+      Assert.Contains("new .pdf", results.Notice);
+      await results.ClearSearchCommand.ExecuteAsync(null);
       await SwitchView(ResultMode.LargestFolders);
       Assert.Equal(1500, Assert.Single(results.Entries).Entry.SizeBytes);
       Capture(window, $"folder-sizes-{theme}");
@@ -376,6 +423,47 @@ public sealed class UiBehaviorTests
     Assert.Equal(id, Assert.Single(await fixture.Repository.GetHistoryAsync(token)).Id);
   }
 
+  [AvaloniaFact]
+  public async Task TreemapKeepsSmallTargetsAccessibleAndOpensGroupedItemsInList()
+  {
+    using var fixture = new UiFixture();
+    var token = TestContext.Current.CancellationToken;
+    var vm = fixture.ViewModel;
+    await vm.InitializeAsync();
+    var root = fixture.Root.Path;
+    var now = DateTimeOffset.UtcNow;
+    var id = await fixture.Repository.CreateScanAsync(root, "Example", now, token);
+    var entries = Enumerable.Range(1, 20).Select(i =>
+    {
+      var name = $"Recording {i}.wav";
+      return new ScanEntryDraft(root, Path.Combine(root, name), name, ".wav", EntryKind.File,
+        FileCategory.Audio, (long)i * i * i * 1024, now, false);
+    }).ToArray();
+    var bytes = entries.Sum(e => e.SizeBytes);
+    await fixture.Repository.AppendBatchAsync(id, entries, [], token);
+    await fixture.Repository.FinalizeScanAsync(id, ScanStatus.Completed,
+      new(bytes, 20, 0, 0, 0, 0, [new(FileCategory.Audio, 20, bytes)]), now, token);
+    await vm.NavigateHistoryCommand.ExecuteAsync(null);
+    await vm.History.OpenCommand.ExecuteAsync(Assert.Single(vm.History.Scans));
+    var window = new MainWindow { DataContext = vm, Width = 960, Height = 640 };
+    window.Show();
+    try
+    {
+      var results = vm.Results;
+      results.SelectedView = results.ViewChoices.Single(v => v.Mode == ResultMode.Treemap);
+      await results.ApplyFiltersCommand.ExecuteAsync(null);
+      Capture(window, "map-dense");
+      var buttons = window.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("tile")).ToArray();
+      Assert.Equal(13, buttons.Length);
+      Assert.All(buttons, button => Assert.True(button.Bounds.Width >= 95 && button.Bounds.Height >= 36));
+      Assert.Null(results.Tiles[^1].Item.Kind);
+      await results.InspectTileCommand.ExecuteAsync(results.Tiles[^1]);
+      Assert.True(results.IsBrowsing);
+      Assert.Equal(20, results.Entries.Count);
+    }
+    finally { window.Close(); }
+  }
+
   private static void Capture(Window window, string name)
   {
     Dispatcher.UIThread.RunJobs();
@@ -406,7 +494,7 @@ public sealed class UiBehaviorTests
       Repository = new(paths);
       Scanner = new(Repository);
       ViewModel = new(Scanner, Repository, new(paths), paths, Actions, new TestUpdates(),
-        SemanticVersion.Parse("0.6.0"), AppDistribution.Portable, () => Task.FromResult<string?>(null),
+        SemanticVersion.Parse("0.7.0"), AppDistribution.Portable, () => Task.FromResult<string?>(null),
         _ => { }, new(paths));
     }
     public void Dispose() { Data.Dispose(); Root.Dispose(); }
@@ -414,6 +502,10 @@ public sealed class UiBehaviorTests
 
   private sealed class TestFileActions : IPlatformFileActions
   {
+    public Task<IReadOnlyList<DriveSpace>> GetLocalDrivesAsync() =>
+      Task.FromResult<IReadOnlyList<DriveSpace>>([new(@"C:\", 512L << 30, 124L << 30), new(@"D:\", 1L << 40, 720L << 30)]);
+    public string? PdfPath { get; set; }
+    public Task<string?> PickPdfPathAsync() => Task.FromResult(PdfPath);
     public string? CsvPath { get; set; }
     public Task<string?> PickCsvPathAsync() => Task.FromResult(CsvPath);
     public Task CopyPathAsync(string path) => Task.FromException(new InvalidOperationException("Clipboard unavailable in test"));

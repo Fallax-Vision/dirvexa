@@ -23,6 +23,102 @@ public sealed class AnalysisTests
     new(id, null, null, null, HiddenFilter.All, EntrySort.Size, SortDirection.Descending, 1, 200);
 
   [Fact]
+  public async Task TreemapPreservesTotalWithHiddenNestedAndGroupedSmallFiles()
+  {
+    using var data = TemporaryDirectory.Create();
+    var token = TestContext.Current.CancellationToken;
+    var repo = new SqliteScanRepository(new(data.Path));
+    await repo.InitializeAsync(token);
+    var path = Path.Combine(Root, "nested");
+    var id = await SaveAsync(repo, [
+      FileEntry("nested", 0) with { Kind = EntryKind.Directory },
+      FileEntry("big", 100, true) with { ParentPath = path, FullPath = Path.Combine(path, "big") },
+      .. Enumerable.Range(0, 15).Select(i => FileEntry($"a{i}", i))
+    ]);
+    await SaveAsync(repo, FileEntry("excluded", 1000));
+    var tiles = await repo.GetMapAsync(id, Root, token);
+    Assert.Equal(13, tiles.Count);
+    Assert.Equal(205, tiles.Sum(t => t.Bytes));
+    Assert.Equal(EntryKind.Directory, tiles[0].Kind);
+    Assert.Equal(100, tiles[0].Bytes);
+    Assert.Null(tiles[^1].Kind);
+    Assert.Equal(6, tiles[^1].Bytes);
+    Assert.Equal("big", Assert.Single(await repo.GetMapAsync(id, path, token)).Name);
+    Assert.Empty(await repo.GetMapAsync(id, Path.Combine(Root, "missing"), token));
+  }
+
+  [Fact]
+  public async Task FolderGrowthRanksRecursiveIncreasesAcrossPagesAndIgnoresShrinkage()
+  {
+    using var data = TemporaryDirectory.Create();
+    var token = TestContext.Current.CancellationToken;
+    var repo = new SqliteScanRepository(new(data.Path));
+    await repo.InitializeAsync(token);
+    ScanEntryDraft Folder(string name) => FileEntry(name, 0) with
+    {
+      Kind = EntryKind.Directory, ParentPath = Path.GetDirectoryName(Path.Combine(Root, name))!
+    };
+    ScanEntryDraft Inside(string folder, long bytes) => FileEntry("a", bytes) with
+    {
+      ParentPath = Path.Combine(Root, folder), FullPath = Path.Combine(Root, folder, "a")
+    };
+    var before = await SaveAsync(repo, Folder("top"), Folder("top\\child"), Inside("top\\child", 10),
+      Folder("shrinking"), Inside("shrinking", 55), Folder("empty"));
+    var after = await SaveAsync(repo, [
+      Folder("top"), Folder("top\\child"), Inside("top\\child", 100),
+      Folder("shrinking"), Inside("shrinking", 3), Folder("empty"), Inside("empty", 51),
+      .. Enumerable.Range(1, 50).SelectMany(i => new[] { Folder($"d{i}"), Inside($"d{i}", i) })
+    ]);
+    var first = await repo.GetFolderGrowthAsync(before, after, 1, token);
+    var second = await repo.GetFolderGrowthAsync(before, after, 2, token);
+    Assert.True(first.HasMore);
+    Assert.False(second.HasMore);
+    Assert.Equal(50, first.Items.Count);
+    Assert.Equal(0, first.Items[2].Before);
+    Assert.Null(first.Items[3].Before);
+    Assert.Equal(new long[] { 90, 90 }.Concat(Enumerable.Range(1, 51).Reverse().Select(i => (long)i)),
+      first.Items.Concat(second.Items).Select(row => row.Delta));
+    Assert.Empty((await repo.GetFolderGrowthAsync(after, after, 1, token)).Items);
+  }
+
+  [Fact]
+  public async Task PdfIsLocalCompleteAndNeverOverwritesExistingFiles()
+  {
+    using var data = TemporaryDirectory.Create();
+    var token = TestContext.Current.CancellationToken;
+    var repo = new SqliteScanRepository(new(data.Path));
+    await repo.InitializeAsync(token);
+    var now = DateTimeOffset.UtcNow;
+    var id = await repo.CreateScanAsync(Root, "Example", now, token);
+    var categories = Enum.GetValues<FileCategory>().Select(c => new CategoryTotal(c, 1, (1L << (int)c) * 1048576)).ToArray();
+    var entries = categories.SelectMany(c =>
+    {
+      var name = c.Category == FileCategory.Other ? new string('x', 220) + " end" : $"Folder {c.Category}";
+      var path = Path.Combine(Root, name);
+      return new[] { FileEntry(name, 0) with { Kind = EntryKind.Directory },
+        FileEntry("example.txt", c.TotalBytes) with { ParentPath = path, FullPath = Path.Combine(path, "example.txt"), Category = c.Category } };
+    }).ToArray();
+    await repo.AppendBatchAsync(id, entries, [], token);
+    await repo.FinalizeScanAsync(id, ScanStatus.CanceledPartial, new(categories.Sum(c => c.TotalBytes), 7, 7, 0, 0, 3, categories), now, token);
+    var path = Path.Combine(data.Path, "report.pdf");
+    await PdfExporter.WriteAsync(repo, id, path, token);
+    var bytes = await File.ReadAllBytesAsync(path, token);
+    Assert.True(bytes.AsSpan().StartsWith("%PDF-"u8));
+    Assert.Contains("%%EOF", System.Text.Encoding.ASCII.GetString(bytes[^50..]));
+    await Assert.ThrowsAsync<ArgumentException>(() => PdfExporter.WriteAsync(repo, id, path, token));
+    await Assert.ThrowsAsync<ArgumentException>(() => PdfExporter.WriteAsync(repo, id, path + ".txt", token));
+    await Assert.ThrowsAsync<InvalidOperationException>(() => PdfExporter.WriteAsync(repo, Guid.NewGuid(), path + ".pdf", token));
+    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => PdfExporter.WriteAsync(repo, id, path + ".pdf", new(true)));
+    Assert.Empty(Directory.GetFiles(data.Path, ".dirvexa-*.tmp"));
+    Assert.Equal(bytes, await File.ReadAllBytesAsync(path, token));
+    var root = new DirectoryInfo(AppContext.BaseDirectory);
+    while (root is not null && !File.Exists(Path.Combine(root.FullName, "Dirvexa.slnx"))) root = root.Parent;
+    Assert.NotNull(root);
+    var output = Directory.CreateDirectory(Path.Combine(root.FullName, "artifacts", "qa"));
+    File.Copy(path, Path.Combine(output.FullName, "report.pdf"), overwrite: true);
+  }
+
+  [Fact]
   public async Task FolderRankingIncludesDescendantsEmptyFoldersAndStreamsAllPages()
   {
     using var data = TemporaryDirectory.Create();

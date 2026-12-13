@@ -40,6 +40,8 @@ public interface IScanRepository
   Task<PagedResult<ScanEntryRecord>> QueryEntriesAsync(EntryQuery query, CancellationToken cancellationToken = default);
   Task VisitEntriesAsync(EntryQuery query, Action<ScanEntryRecord> visit, CancellationToken cancellationToken);
   Task<PagedResult<StorageGroup>> GetBreakdownAsync(EntryQuery query, DateOnly? ageAt, CancellationToken cancellationToken);
+  Task<IReadOnlyList<MapItem>> GetMapAsync(Guid scanId, string parentPath, CancellationToken cancellationToken);
+  Task<ChangePage> GetFolderGrowthAsync(Guid before, Guid after, int page, CancellationToken cancellationToken);
   Task<ChangePage> GetFileChangesAsync(Guid before, Guid after, int page, CancellationToken cancellationToken);
   Task<FolderPage> GetChildFoldersAsync(Guid scanId, string parentPath, CancellationToken cancellationToken = default);
   Task<IReadOnlyList<ScanIssueRecord>> GetIssuesAsync(Guid scanId, int limit, CancellationToken cancellationToken = default);
@@ -51,6 +53,8 @@ public interface IScanRepository
 
 public interface IPlatformFileActions
 {
+  Task<IReadOnlyList<DriveSpace>> GetLocalDrivesAsync();
+  Task<string?> PickPdfPathAsync();
   Task<string?> PickCsvPathAsync();
   Task OpenAsync(string path);
   Task RevealAsync(string path);

@@ -156,6 +156,14 @@ public sealed record FileFilters(
 
 public sealed record StorageGroup(string Label, long FileCount, long Bytes, FileFilters Filters, double Share);
 
+public sealed record DriveSpace(string Root, long Capacity, long Free)
+{
+  public long Used => Capacity - Free;
+  public double UsedFraction => Capacity > 0 ? (double)Used / Capacity : 0;
+}
+
+public sealed record MapItem(string Name, string FullPath, EntryKind? Kind, long Bytes);
+
 public sealed record FileSizeChange(string FullPath, long? Before, long? After)
 {
   public long Delta => (After ?? 0) - (Before ?? 0);

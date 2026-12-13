@@ -54,9 +54,10 @@ public sealed partial class ResultsViewModel(
   [ObservableProperty] private bool _isTreeVisible = true;
 
   [ObservableProperty]
-  [NotifyPropertyChangedFor(nameof(CanExport))]
+  [NotifyPropertyChangedFor(nameof(CanExport), nameof(ShowCsv))]
   private bool _isExporting;
 
+  public bool ShowCsv => !IsExporting && !IsMap;
   public bool CanExport => !IsLoading && !IsExporting && (HasEntries || Groups.Count > 0) && _displayedQuery is not null;
   public bool HasIssues => Issues.Count > 0;
   public bool HasNotice => !string.IsNullOrWhiteSpace(Notice);
@@ -64,7 +65,7 @@ public sealed partial class ResultsViewModel(
   public bool CanGoForward => !IsLoading && CurrentPage < TotalPages;
   public bool HasSelectedEntry => SelectedEntry is not null;
   public bool HasEntries => Entries.Count > 0;
-  public bool IsEmpty => !IsLoading && !HasEntries && Groups.Count == 0;
+  public bool IsEmpty => !IsLoading && !HasEntries && Groups.Count == 0 && Tiles.Count == 0;
 
   partial void OnIsTreeVisibleChanged(bool value) => OnPropertyChanged(nameof(ShowFolderTree));
   partial void OnSelectedFolderPathChanged(string value) => UpdateBreadcrumbs();
@@ -91,7 +92,7 @@ public sealed partial class ResultsViewModel(
 
   internal void Reset()
   {
-    ExportCsvCommand.Cancel();
+    CancelExport();
     _displayedQuery = null;
     SetMode(ResultMode.Browse);
     SetFilters(null);
@@ -118,6 +119,7 @@ public sealed partial class ResultsViewModel(
   {
     Entries.Clear();
     Groups = [];
+    Tiles = [];
     CurrentPage = TotalPages = 1;
     ResultCount = "0 items";
     OnPropertyChanged(nameof(HasEntries));
@@ -206,28 +208,51 @@ public sealed partial class ResultsViewModel(
     await ApplyFiltersAsync();
   }
 
-  [RelayCommand(IncludeCancelCommand = true)]
-  private async Task ExportCsvAsync(CancellationToken token)
+  [RelayCommand]
+  private Task ExportCsvAsync(CancellationToken token) => ExportAsync(false, token);
+
+  [RelayCommand]
+  private Task ExportPdfAsync(CancellationToken token) => ExportAsync(true, token);
+
+  [RelayCommand]
+  private void CancelExport()
   {
-    if (!CanExport || _displayedQuery is not { } query) return;
+    ExportCsvCommand.Cancel();
+    ExportPdfCommand.Cancel();
+  }
+
+  private async Task ExportAsync(bool pdf, CancellationToken token)
+  {
+    if (IsExporting || _scanId == Guid.Empty || (!pdf && !CanExport)) return;
+    var id = _scanId;
+    var query = _displayedQuery;
     IsExporting = true;
     Notice = string.Empty;
     try
     {
-      var path = await fileActions.PickCsvPathAsync();
+      var path = pdf ? await fileActions.PickPdfPathAsync() : await fileActions.PickCsvPathAsync();
       if (path is null || token.IsCancellationRequested) return;
-      Notice = "Exporting all matching rows…";
-      var rows = await CsvExporter.WriteAsync(repository, query, path, token);
-      if (_scanId == query.ScanId) Notice = $"Exported {rows:N0} rows to CSV.";
+      if (pdf)
+      {
+        Notice = "Creating full snapshot report…";
+        await PdfExporter.WriteAsync(repository, id, path, token);
+        if (_scanId == id) Notice = "Saved full snapshot report to PDF.";
+      }
+      else
+      {
+        Notice = "Exporting all matching rows…";
+        var rows = await CsvExporter.WriteAsync(repository, query!, path, token);
+        if (_scanId == id) Notice = $"Exported {rows:N0} rows to CSV.";
+      }
     }
     catch (OperationCanceledException) when (token.IsCancellationRequested)
     {
-      if (_scanId == query.ScanId) Notice = "Export canceled.";
+      if (_scanId == id) Notice = "Export canceled.";
     }
     catch (Exception error)
     {
-      if (_scanId == query.ScanId)
-        Notice = error is ArgumentException ? "Choose a new .csv filename in a local folder." :
+      if (_scanId == id)
+        Notice = error is ArgumentException ? $"Choose a new .{(pdf ? "pdf" : "csv")} filename in a local folder." :
           "Export failed. Check the folder and free space, then retry.";
     }
     finally { IsExporting = false; }
@@ -241,9 +266,11 @@ public sealed partial class ResultsViewModel(
   }
 
   [RelayCommand]
-  private async Task ClearSearchAsync()
+  private Task ClearSearchAsync() => ResetSearchAsync(null);
+
+  private async Task ResetSearchAsync(string? search)
   {
-    SearchText = string.Empty;
+    SearchText = search ?? string.Empty;
     SetFilters(null);
     _resettingFilters = true;
     SelectedCategoryFilter = CategoryFilters[0];
@@ -319,7 +346,17 @@ public sealed partial class ResultsViewModel(
         FilesOnly: LargestFiles || IsBreakdown,
         RecursiveFolders: LargestFolders,
         Filters: LargestFolders ? null : _filters);
-      if (IsBreakdown)
+      Tiles = [];
+      if (IsMap)
+      {
+        var items = await repository.GetMapAsync(_scanId, SelectedFolderPath, cancellation.Token);
+        if (generation != _requestGeneration) return;
+        ClearEntries();
+        var total = items.Sum(item => (decimal)item.Bytes);
+        Tiles = items.Select(item => new MapTile(item, (double)(item.Bytes / total))).ToArray();
+        ResultCount = ByteFormatter.Format((long)Math.Min(total, long.MaxValue));
+      }
+      else if (IsBreakdown)
       {
         var ageAt = SelectedView.Mode == ResultMode.FileAge ? _snapshotDate : (DateOnly?)null;
         var result = await repository.GetBreakdownAsync(query, ageAt, cancellation.Token);
@@ -352,7 +389,7 @@ public sealed partial class ResultsViewModel(
       if (generation != _requestGeneration) return;
       _displayedQuery = null;
       ClearEntries();
-      Notice = "Results could not be loaded. Try searching again.";
+      Notice = IsMap ? "Could not load sizes. Select a breadcrumb to retry." : "Results could not be loaded. Try searching again.";
     }
     finally
     {

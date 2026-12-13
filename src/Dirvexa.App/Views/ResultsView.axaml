@@ -1,10 +1,20 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Dirvexa.App.ViewModels"
+             xmlns:local="using:Dirvexa.App.Views"
              xmlns:icons="using:FluentIcons.Avalonia"
              x:Class="Dirvexa.App.Views.ResultsView"
              x:DataType="vm:ResultsViewModel"
              x:CompileBindings="False">
+  <UserControl.Styles>
+    <Style Selector="Button.tile">
+      <Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}" />
+      <Setter Property="MinWidth" Value="36" />
+    </Style>
+    <Style Selector="Button.tile.folder">
+      <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+    </Style>
+  </UserControl.Styles>
   <Grid Margin="20" ColumnDefinitions="260,12,*">
     <Border Grid.Column="0" Classes="card" Padding="16" ClipToBounds="True">
       <Grid RowDefinitions="Auto,12,*,12,Auto">
@@ -46,6 +56,8 @@
               <DataTemplate><TextBlock Text="{Binding}" ToolTip.Tip="{Binding}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" Margin="4,2" /></DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
+          <Button Content="Save PDF report" Command="{Binding ExportPdfCommand}" HorizontalAlignment="Stretch"
+                  IsEnabled="{Binding !IsExporting}" ToolTip.Tip="Full snapshot summary with top folders and files, regardless of filters" />
           <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
             <Button Content="Rescan" Command="{Binding RescanCommand}" IsEnabled="{Binding !IsExporting}" HorizontalAlignment="Stretch" />
             <Button Grid.Column="1" Content="New Scan" Command="{Binding NewScanCommand}" HorizontalAlignment="Stretch" />
@@ -66,17 +78,19 @@
         </Grid>
 
         <Grid Grid.Row="1" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" RowSpacing="8" Margin="16,0,16,8">
-          <TextBox Text="{Binding SearchText}" PlaceholderText="Search this scan..."
+          <TextBlock Grid.ColumnSpan="3" IsVisible="{Binding IsMap}" Classes="muted" FontSize="12" TextWrapping="Wrap"
+                     Text="Select a folder to explore or a file to inspect. Filters are paused. Small tiles are enlarged." />
+          <TextBox IsVisible="{Binding !IsMap}" Text="{Binding SearchText}" PlaceholderText="Search this scan..."
                    KeyDown="OnSearchKeyDown" AutomationProperties.Name="Search scan results" />
-          <Button Grid.Column="1" Content="Search" Command="{Binding ApplyFiltersCommand}" />
-          <Button Grid.Column="2" Content="{Binding FilterLabel}" Command="{Binding EditFiltersCommand}"
+          <Button Grid.Column="1" IsVisible="{Binding !IsMap}" Content="Search" Command="{Binding ApplyFiltersCommand}" />
+          <Button Grid.Column="2" IsVisible="{Binding !IsMap}" Content="{Binding FilterLabel}" Command="{Binding EditFiltersCommand}"
                   IsEnabled="{Binding !LargestFolders}" ToolTip.Tip="Filter files by size, date, extension or path" />
           <Grid Grid.Row="1" Grid.ColumnSpan="3" ColumnDefinitions="170,*,150" ColumnSpacing="8">
             <ComboBox ItemsSource="{Binding ViewChoices}" SelectedItem="{Binding SelectedView, Mode=TwoWay}"
                       HorizontalAlignment="Stretch" AutomationProperties.Name="Results view" />
-            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Category filter"
+            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" IsVisible="{Binding !IsMap}" AutomationProperties.Name="Category filter"
                       IsEnabled="{Binding !LargestFolders}" ItemsSource="{Binding CategoryFilters}" SelectedItem="{Binding SelectedCategoryFilter}" />
-            <ComboBox Grid.Column="2" HorizontalAlignment="Stretch" AutomationProperties.Name="Visibility filter"
+            <ComboBox Grid.Column="2" HorizontalAlignment="Stretch" IsVisible="{Binding !IsMap}" AutomationProperties.Name="Visibility filter"
                       ItemsSource="{Binding HiddenFilters}" SelectedItem="{Binding SelectedHiddenFilter}" />
           </Grid>
         </Grid>
@@ -109,10 +123,11 @@
           </ScrollViewer>
           <TextBlock Grid.Column="1" IsVisible="{Binding !ShowBreadcrumbs}" Text="{Binding ScopeLabel}" ToolTip.Tip="{Binding ScopeLabel}"
                      Classes="muted" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="6,0" />
-          <Button Grid.Column="2" Classes="link" Content="Clear" Command="{Binding ClearSearchCommand}" ToolTip.Tip="Clear search and filters" />
-          <Button Grid.Column="3" Content="Export CSV" IsVisible="{Binding !IsExporting}" IsEnabled="{Binding CanExport}"
+          <Button Grid.Column="2" Content="Browse list" Command="{Binding BrowseListCommand}" IsVisible="{Binding IsMap}" />
+          <Button Grid.Column="2" Classes="link" IsVisible="{Binding !IsMap}" Content="Clear" Command="{Binding ClearSearchCommand}" ToolTip.Tip="Clear search and filters" />
+          <Button Grid.Column="3" Content="Export CSV" IsVisible="{Binding ShowCsv}" IsEnabled="{Binding CanExport}"
                   Command="{Binding ExportCsvCommand}" ToolTip.Tip="Export all matching items, including underlying files in grouped views" />
-          <Button Grid.Column="3" Content="Cancel export" IsVisible="{Binding IsExporting}" Command="{Binding ExportCsvCancelCommand}" />
+          <Button Grid.Column="3" Content="Cancel export" IsVisible="{Binding IsExporting}" Command="{Binding CancelExportCommand}" />
         </Grid>
 
         <Grid Grid.Row="3" ColumnDefinitions="Auto,*" MinHeight="160">
@@ -150,6 +165,24 @@
                 </DataGrid.Columns>
               </DataGrid>
 
+              <ItemsControl ItemsSource="{Binding Tiles}" IsVisible="{Binding IsMap}" Margin="6" IsEnabled="{Binding !IsLoading}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate><local:TreemapPanel /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:MapTile">
+                    <Button Classes="tile" Classes.folder="{Binding Folder}" Margin="2" Padding="3,0"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                            Command="{Binding $parent[UserControl].DataContext.InspectTileCommand}" CommandParameter="{Binding}"
+                            ToolTip.Tip="{Binding Details}" AutomationProperties.Name="{Binding Details}">
+                      <StackPanel>
+                        <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="12" TextAlignment="Center" />
+                        <TextBlock Text="{Binding Size}" TextTrimming="CharacterEllipsis" FontSize="11" TextAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
               <ScrollViewer IsVisible="{Binding IsBreakdown}" HorizontalScrollBarVisibility="Disabled">
                 <ItemsControl ItemsSource="{Binding Groups}" IsEnabled="{Binding !IsLoading}">
                   <ItemsControl.ItemTemplate>
@@ -173,7 +206,8 @@
               <StackPanel Grid.Row="0" IsVisible="{Binding IsEmpty}" HorizontalAlignment="Center"
                           VerticalAlignment="Center" Spacing="5">
                 <TextBlock Text="No items match this view" FontWeight="Bold" HorizontalAlignment="Center" />
-                <TextBlock Text="Try another folder, category, or search." Classes="muted" FontSize="12" />
+                <TextBlock IsVisible="{Binding !IsMap}" Text="Try another folder, category, or search." Classes="muted" FontSize="12" />
+                <TextBlock IsVisible="{Binding IsMap}" Text="Use Browse list to include items with no recorded size." Classes="muted" FontSize="12" />
               </StackPanel>
 
               <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="12,10" IsVisible="{Binding HasSelectedEntry}">
@@ -193,7 +227,7 @@
         <Grid Grid.Row="4" ColumnDefinitions="*,Auto" Margin="14,10">
           <TextBlock Text="{Binding Notice}" Foreground="{DynamicResource WarningBrush}" FontSize="11"
                      IsVisible="{Binding HasNotice}" VerticalAlignment="Center" TextWrapping="Wrap" />
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+          <StackPanel Grid.Column="1" IsVisible="{Binding !IsMap}" Orientation="Horizontal" Spacing="6">
             <Button Content="Previous" Command="{Binding PreviousPageCommand}" IsEnabled="{Binding CanGoBack}" />
             <TextBlock Text="{Binding CurrentPage, StringFormat='Page {0}'}" Classes="muted" FontSize="11" VerticalAlignment="Center" />
             <TextBlock Text="{Binding TotalPages, StringFormat='of {0}'}" Classes="muted" FontSize="11" VerticalAlignment="Center" />

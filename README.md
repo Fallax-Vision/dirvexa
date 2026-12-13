@@ -15,6 +15,18 @@ without modifying the scanned content.
 - Full saved snapshots with lazy folder navigation, search, category/hidden
   filters, server-side sorting, and paged rows.
 - Read-only copy path, open, and reveal-in-Explorer actions.
+- **Local drives** on Scan shows current capacity, used and free space on
+  ready local drives. Choose a drive to fill the path. Hide and reopen to refresh.
+  These are volume totals. Snapshots measure logical file sizes under one path.
+- **Treemap** in Results sizes folders by their recorded descendants and files by
+  logical bytes. Select a folder to explore, use breadcrumbs to go back, or select
+  a file to inspect it. Filters are paused. Zero-byte items are omitted. Small
+  tiles are enlarged for accessibility, so use the labels for exact shares.
+  Beyond 13 items, the 12 largest have individual tiles. The remaining tile
+  opens the full folder list, as does **Browse list**.
+- **Save PDF report** creates a one-page A4 summary of the whole snapshot,
+  including category shares, the five largest folders and five largest files.
+  Filters do not affect the report. Long paths may be shortened.
 - **Browse folders** shows clickable breadcrumbs. Select a folder and choose
   **Browse** to inspect its saved contents. **Open** still opens it in Windows.
 - **Largest folders** ranks subfolders by the total logical size of all recorded
@@ -43,6 +55,10 @@ without modifying the scanned content.
   the same root, **File changes** lists additions, removals and size changes by
   absolute byte difference. Matching uses stored paths. Renames appear as a
   removal and an addition. Partial scans can omit files.
+- **Folder growth** ranks increases between two snapshots of the same root,
+  including newly added folders. Parent and child increases can overlap.
+- **Growth chart** shows all retained snapshots for the root selected under
+  **To**, oldest first. Each change is relative to the preceding snapshot.
 - Immediate System, Light, and Dark themes.
 - Manual, anonymous GitHub release checks with no automatic download or execution.
 - GPU-first Windows rendering with a safe software fallback.
@@ -78,7 +94,7 @@ dotnet run --project src/Dirvexa.App/Dirvexa.App.csproj
 Build portable and setup artifacts:
 
 ```powershell
-./scripts/Build-Windows.ps1 -Version 0.6.0
+./scripts/Build-Windows.ps1 -Version 0.7.0
 ```
 
 The checked-in app icon is generated from the symmetrical directory-focus mark
