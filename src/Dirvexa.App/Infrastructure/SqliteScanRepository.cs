@@ -259,24 +259,50 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
   {
     var pageSize = Math.Clamp(query.PageSize, 1, 500);
     var page = Math.Max(1, query.Page);
-    var where = new List<string> { "scan_id = @scan" };
-    var hasSearch = !string.IsNullOrWhiteSpace(query.SearchText);
-    if (hasSearch)
-      where.Add("(name LIKE @search ESCAPE '\\' COLLATE NOCASE OR full_path LIKE @search ESCAPE '\\' COLLATE NOCASE)");
-    else if (!string.IsNullOrWhiteSpace(query.FolderPath))
-      where.Add("parent_path = @folder COLLATE NOCASE");
-    if (query.Category is not null)
-      where.Add("kind = @fileKind AND category = @category");
-    if (query.Hidden == HiddenFilter.HiddenOnly) where.Add("is_hidden = 1");
-    if (query.Hidden == HiddenFilter.VisibleOnly) where.Add("is_hidden = 0");
-    var whereSql = string.Join(" AND ", where);
-
+    var whereSql = EntryFilter(query);
     await using var connection = await OpenAsync(cancellationToken);
     await using var countCommand = connection.CreateCommand();
     countCommand.CommandText = $"SELECT COUNT(*) FROM scan_entries WHERE {whereSql};";
     AddEntryQueryParameters(countCommand, query);
     var total = Convert.ToInt64(await countCommand.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
 
+    await using var command = connection.CreateCommand();
+    ConfigureEntries(command, query, whereSql);
+    command.CommandText += " LIMIT @limit OFFSET @offset;";
+    command.Parameters.AddWithValue("@limit", pageSize);
+    command.Parameters.AddWithValue("@offset", ((long)page - 1) * pageSize);
+    var items = new List<ScanEntryRecord>();
+    await ReadEntriesAsync(command, items.Add, cancellationToken);
+    return new PagedResult<ScanEntryRecord>(items, total, page, pageSize);
+  }
+
+  // One reader keeps the export consistent without counting or buffering each page.
+  public Task VisitEntriesAsync(EntryQuery query, Action<ScanEntryRecord> visit, CancellationToken cancellationToken) =>
+    Task.Run(async () =>
+    {
+      await using var connection = await OpenAsync(cancellationToken);
+      await using var command = connection.CreateCommand();
+      ConfigureEntries(command, query, EntryFilter(query));
+      await ReadEntriesAsync(command, visit, cancellationToken);
+    }, cancellationToken);
+
+  private static string EntryFilter(EntryQuery query)
+  {
+    var where = new List<string> { "scan_id = @scan" };
+    var hasSearch = !string.IsNullOrWhiteSpace(query.SearchText);
+    if (hasSearch)
+      where.Add("(name LIKE @search ESCAPE '\\' COLLATE NOCASE OR full_path LIKE @search ESCAPE '\\' COLLATE NOCASE)");
+    else if (!string.IsNullOrWhiteSpace(query.FolderPath))
+      where.Add("parent_path = @folder COLLATE NOCASE");
+    if (query.FilesOnly || query.Category is not null) where.Add("kind = @fileKind");
+    if (query.Category is not null) where.Add("category = @category");
+    if (query.Hidden == HiddenFilter.HiddenOnly) where.Add("is_hidden = 1");
+    if (query.Hidden == HiddenFilter.VisibleOnly) where.Add("is_hidden = 0");
+    return string.Join(" AND ", where);
+  }
+
+  private static void ConfigureEntries(SqliteCommand command, EntryQuery query, string whereSql)
+  {
     var orderColumn = query.Sort switch
     {
       EntrySort.Name => "name",
@@ -286,21 +312,25 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
       _ => "size_bytes"
     };
     var direction = query.Direction == SortDirection.Ascending ? "ASC" : "DESC";
-    await using var command = connection.CreateCommand();
+    // Match idx_entries_scan_size, including its implicit row ID tie-breaker.
+    var ordering = query.FilesOnly && query.Sort == EntrySort.Size && query.Direction == SortDirection.Descending
+      ? "size_bytes DESC, id ASC"
+      : $"{orderColumn} {direction}, name COLLATE NOCASE ASC, id ASC";
     command.CommandText = $"""
       SELECT id, scan_id, parent_path, full_path, name, extension, kind, category, size_bytes, modified_utc, is_hidden
       FROM scan_entries WHERE {whereSql}
-      ORDER BY {orderColumn} {direction}, name COLLATE NOCASE ASC, id ASC
-      LIMIT @limit OFFSET @offset;
+      ORDER BY {ordering}
       """;
     AddEntryQueryParameters(command, query);
-    command.Parameters.AddWithValue("@limit", pageSize);
-    command.Parameters.AddWithValue("@offset", ((long)page - 1) * pageSize);
-    var items = new List<ScanEntryRecord>();
+  }
+
+  private static async Task ReadEntriesAsync(SqliteCommand command, Action<ScanEntryRecord> visit, CancellationToken cancellationToken)
+  {
     await using var reader = await command.ExecuteReaderAsync(cancellationToken);
     while (await reader.ReadAsync(cancellationToken))
     {
-      items.Add(new ScanEntryRecord(
+      cancellationToken.ThrowIfCancellationRequested();
+      visit(new(
         reader.GetInt64(0),
         Guid.Parse(reader.GetString(1)),
         reader.GetString(2),
@@ -313,9 +343,51 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
         FromDatabase(reader.GetString(9)),
         reader.GetInt32(10) == 1));
     }
-
-    return new PagedResult<ScanEntryRecord>(items, total, page, pageSize);
   }
+
+  public Task<ChangePage> GetFileChangesAsync(Guid before, Guid after, int page, CancellationToken cancellationToken) =>
+    Task.Run(async () =>
+    {
+      const int pageSize = 50;
+      await using var connection = await OpenAsync(cancellationToken);
+      await using var command = connection.CreateCommand();
+      command.CommandText = """
+        WITH changes(path, old_size, new_size) AS (
+          SELECT n.full_path, o.size_bytes, n.size_bytes
+          FROM scan_entries n LEFT JOIN scan_entries o
+            ON o.scan_id = @before AND o.full_path = n.full_path AND o.kind = @file
+          WHERE n.scan_id = @after AND n.kind = @file
+            AND (o.id IS NULL OR o.size_bytes <> n.size_bytes)
+          UNION ALL
+          SELECT o.full_path, o.size_bytes, NULL
+          FROM scan_entries o
+          WHERE o.scan_id = @before AND o.kind = @file AND NOT EXISTS (
+            SELECT 1 FROM scan_entries n
+            WHERE n.scan_id = @after AND n.full_path = o.full_path AND n.kind = @file
+          )
+        )
+        SELECT path, old_size, new_size FROM changes
+        WHERE (SELECT COUNT(*) FROM scans WHERE id IN (@before, @after) AND status <> @running) = 2
+        ORDER BY ABS(COALESCE(new_size, 0) - COALESCE(old_size, 0)) DESC, path COLLATE BINARY
+        LIMIT @limit OFFSET @offset;
+        """;
+      command.Parameters.AddWithValue("@before", before.ToString());
+      command.Parameters.AddWithValue("@after", after.ToString());
+      command.Parameters.AddWithValue("@file", (int)EntryKind.File);
+      command.Parameters.AddWithValue("@running", (int)ScanStatus.Running);
+      command.Parameters.AddWithValue("@limit", pageSize + 1);
+      command.Parameters.AddWithValue("@offset", (Math.Max(1, page) - 1L) * pageSize);
+      var changes = new List<FileSizeChange>(pageSize);
+      await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+      while (await reader.ReadAsync(cancellationToken))
+      {
+        if (changes.Count == pageSize) return new ChangePage(changes, true);
+        changes.Add(new FileSizeChange(reader.GetString(0),
+          reader.IsDBNull(1) ? null : reader.GetInt64(1),
+          reader.IsDBNull(2) ? null : reader.GetInt64(2)));
+      }
+      return new ChangePage(changes, false);
+    }, cancellationToken);
 
   public Task<FolderPage> GetChildFoldersAsync(Guid scanId, string parentPath, CancellationToken cancellationToken = default) =>
     Task.Run(() => GetChildFoldersAsyncCore(scanId, parentPath, cancellationToken), cancellationToken);
@@ -529,11 +601,10 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
       command.Parameters.AddWithValue("@search", $"%{EscapeLike(query.SearchText.Trim())}%");
     else if (!string.IsNullOrWhiteSpace(query.FolderPath))
       command.Parameters.AddWithValue("@folder", query.FolderPath);
-    if (query.Category is not null)
-    {
+    if (query.FilesOnly || query.Category is not null)
       command.Parameters.AddWithValue("@fileKind", (int)EntryKind.File);
+    if (query.Category is not null)
       command.Parameters.AddWithValue("@category", (int)query.Category.Value);
-    }
   }
 
   private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)

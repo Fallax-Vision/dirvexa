@@ -4,7 +4,7 @@
              x:Class="Dirvexa.App.Views.HistoryView"
              x:DataType="vm:HistoryViewModel">
   <Grid MaxWidth="820" Margin="24" VerticalAlignment="Stretch">
-    <Border Classes="card" Padding="20" MinHeight="360">
+    <Border Classes="card" Padding="20" MinHeight="360" IsVisible="{Binding !IsComparing}">
       <Grid RowDefinitions="Auto,14,*,Auto,Auto">
         <Grid ColumnDefinitions="*,Auto">
           <StackPanel Spacing="3">
@@ -56,8 +56,93 @@
           <ProgressBar IsVisible="{Binding IsLoading}" IsIndeterminate="True" Classes="scan-progress" />
           <TextBlock Text="{Binding Notice}" Classes="muted" TextWrapping="Wrap" />
         </StackPanel>
-        <Button Grid.Row="4" Classes="danger" Content="Clear History" Command="{Binding ClearCommand}"
-                IsEnabled="{Binding HasScans}" HorizontalAlignment="Left" />
+        <Grid Grid.Row="4" ColumnDefinitions="Auto,*,Auto">
+          <Button Classes="danger" Content="Clear History" Command="{Binding ClearCommand}" IsEnabled="{Binding HasScans}" />
+          <TextBlock Grid.Column="1" Text="Save two scans to compare them." IsVisible="{Binding !CanCompare}"
+                     Classes="muted" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0" />
+          <Button Grid.Column="2" Classes="primary" Content="Compare scans" Command="{Binding CompareCommand}"
+                  IsEnabled="{Binding CanCompare}" />
+        </Grid>
+      </Grid>
+    </Border>
+    <Border Classes="card" Padding="20" IsVisible="{Binding IsComparing}">
+      <Grid RowDefinitions="Auto,*" RowSpacing="12">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Text="Compare scans" Classes="page-title" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Content="Back to history" Command="{Binding CloseComparisonCommand}" />
+        </Grid>
+        <ContentControl Grid.Row="1" Content="{Binding Comparison}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+          <ContentControl.ContentTemplate>
+            <DataTemplate x:DataType="vm:ComparisonViewModel">
+              <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" RowSpacing="6">
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
+                  <StackPanel Spacing="3">
+                    <TextBlock Text="From" Classes="muted" FontSize="12" />
+                    <ComboBox ItemsSource="{Binding Choices}" SelectedItem="{Binding Before, Mode=TwoWay}"
+                              HorizontalAlignment="Stretch" AutomationProperties.Name="From snapshot" />
+                    <TextBlock Text="{Binding Before.Scan.RootPath}" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding Before.Scan.RootPath}" FontSize="11" Classes="muted" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="3">
+                    <TextBlock Text="To" Classes="muted" FontSize="12" />
+                    <ComboBox ItemsSource="{Binding Choices}" SelectedItem="{Binding After, Mode=TwoWay}"
+                              HorizontalAlignment="Stretch" AutomationProperties.Name="To snapshot" />
+                    <TextBlock Text="{Binding After.Scan.RootPath}" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding After.Scan.RootPath}" FontSize="11" Classes="muted" />
+                  </StackPanel>
+                </Grid>
+                <TextBlock Grid.Row="1" Text="{Binding Summary}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
+                <TextBlock Grid.Row="2" Text="{Binding Warning}" IsVisible="{Binding HasWarning}"
+                           Foreground="{DynamicResource WarningBrush}" FontSize="12" TextWrapping="Wrap" />
+                <Grid Grid.Row="3" ColumnDefinitions="*,Auto">
+                  <TextBlock Text="Storage by category" IsVisible="{Binding !ShowFiles}" VerticalAlignment="Center" FontWeight="Bold" />
+                  <TextBlock Text="File changes by size difference" IsVisible="{Binding ShowFiles}" VerticalAlignment="Center" FontWeight="Bold" />
+                  <Button Grid.Column="1" Content="File changes" Command="{Binding FilesCommand}"
+                          IsVisible="{Binding !ShowFiles}" IsEnabled="{Binding CanCompareFiles}" />
+                  <Button Grid.Column="1" Content="By category" Command="{Binding CategoriesCommand}" IsVisible="{Binding ShowFiles}" />
+                </Grid>
+                <Grid Grid.Row="4" ColumnDefinitions="*,90,100,100,100" Margin="10,0,22,0" ColumnSpacing="8">
+                  <TextBlock Text="Category" IsVisible="{Binding !ShowFiles}" Classes="muted" FontSize="12" />
+                  <TextBlock Text="Relative path" IsVisible="{Binding ShowFiles}" Classes="muted" FontSize="12" />
+                  <TextBlock Grid.Column="1" Text="Status" Classes="muted" FontSize="12" />
+                  <TextBlock Grid.Column="2" Text="From" HorizontalAlignment="Right" Classes="muted" FontSize="12" />
+                  <TextBlock Grid.Column="3" Text="To" HorizontalAlignment="Right" Classes="muted" FontSize="12" />
+                  <TextBlock Grid.Column="4" Text="Change" HorizontalAlignment="Right" Classes="muted" FontSize="12" />
+                </Grid>
+                <Border Grid.Row="5" Classes="subtle-card">
+                  <Grid>
+                    <ProgressBar Classes="scan-progress" IsIndeterminate="True" IsVisible="{Binding IsLoading}" />
+                    <ScrollViewer IsVisible="{Binding !IsLoading}" HorizontalScrollBarVisibility="Disabled">
+                      <ItemsControl ItemsSource="{Binding Rows}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:ComparisonRow">
+                            <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="10,8,22,8">
+                              <Grid ColumnDefinitions="*,90,100,100,100" ColumnSpacing="8">
+                                <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding FullPath}" FontSize="12" />
+                                <TextBlock Grid.Column="1" Text="{Binding Change}" FontSize="12" />
+                                <TextBlock Grid.Column="2" Text="{Binding OldSize}" HorizontalAlignment="Right" FontSize="12" />
+                                <TextBlock Grid.Column="3" Text="{Binding NewSize}" HorizontalAlignment="Right" FontSize="12" />
+                                <TextBlock Grid.Column="4" Text="{Binding Difference}" HorizontalAlignment="Right" FontSize="12" FontWeight="Bold" />
+                              </Grid>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </ScrollViewer>
+                  </Grid>
+                </Border>
+                <Grid Grid.Row="6" ColumnDefinitions="*,Auto">
+                  <TextBlock Text="{Binding Message}" IsVisible="{Binding HasMessage}" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" IsVisible="{Binding ShowFiles}" IsEnabled="{Binding !IsLoading}">
+                    <Button Content="Previous" Command="{Binding PreviousCommand}" IsEnabled="{Binding HasPrevious}" />
+                    <TextBlock Text="{Binding Page, StringFormat='Page {0}'}" Classes="muted" FontSize="12" VerticalAlignment="Center" />
+                    <Button Content="Next" Command="{Binding NextCommand}" IsEnabled="{Binding HasNext}" />
+                  </StackPanel>
+                </Grid>
+              </Grid>
+            </DataTemplate>
+          </ContentControl.ContentTemplate>
+        </ContentControl>
       </Grid>
     </Border>
   </Grid>

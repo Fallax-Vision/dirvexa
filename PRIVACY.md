@@ -16,5 +16,10 @@ Dirvexa does not delete, move, rename, upload, or edit scanned items. Open and
 reveal actions are delegated to Windows only after the user requests them.
 Junctions, symbolic links, and other reparse points are not followed.
 
+Comparisons and largest-file rankings use only saved metadata. Export CSV
+writes the matching rows, including full paths, to a new local file you choose.
+Keep exports private. They remain on disk when you clear history or uninstall
+Dirvexa. Dirvexa never uploads them.
+
 Removing a saved scan changes only Dirvexa's derived snapshot. The uninstaller
 defaults to preserving local data and asks separately before deleting it.

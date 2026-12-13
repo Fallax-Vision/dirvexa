@@ -15,7 +15,18 @@ without modifying the scanned content.
 - Full saved snapshots with lazy folder navigation, search, category/hidden
   filters, server-side sorting, and paged rows.
 - Read-only copy path, open, and reveal-in-Explorer actions.
+- **Largest files** ranks all matching files in the snapshot by logical size.
+  Search, category, and visibility filters still apply. Return to the folder to
+  resume normal sorting and browsing.
+- **Export CSV** saves every page of the last applied results, in display order,
+  to a new local file. Search text takes effect after you press Enter or Search.
+  The CSV contains full paths, sizes in bytes and UTC modification timestamps.
 - Newest-5 history retention with individual and clear-all deletion.
+- **History → Compare scans** shows changes from one saved snapshot to another
+  in total bytes, file and folder counts, and storage by category. For scans of
+  the same root, **File changes** lists additions, removals and size changes by
+  absolute byte difference. Matching uses stored paths. Renames appear as a
+  removal and an addition. Partial scans can omit files.
 - Immediate System, Light, and Dark themes.
 - Manual, anonymous GitHub release checks with no automatic download or execution.
 - GPU-first Windows rendering with a safe software fallback.
@@ -51,7 +62,7 @@ dotnet run --project src/Dirvexa.App/Dirvexa.App.csproj
 Build portable and setup artifacts:
 
 ```powershell
-./scripts/Build-Windows.ps1 -Version 0.4.0
+./scripts/Build-Windows.ps1 -Version 0.5.0
 ```
 
 The checked-in app icon is generated from the symmetrical directory-focus mark

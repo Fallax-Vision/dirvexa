@@ -320,6 +320,8 @@ public sealed class RepositoryAndScannerTests
     public Task<IReadOnlyList<ScanRecord>> GetRecentScansAsync(int limit, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ScanRecord>>([]);
     public Task<IReadOnlyList<ScanRecord>> GetHistoryAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ScanRecord>>([]);
     public Task<PagedResult<ScanEntryRecord>> QueryEntriesAsync(EntryQuery query, CancellationToken cancellationToken = default) => Task.FromResult(new PagedResult<ScanEntryRecord>([], 0, 1, 1));
+    public Task VisitEntriesAsync(EntryQuery query, Action<ScanEntryRecord> visit, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<ChangePage> GetFileChangesAsync(Guid before, Guid after, int page, CancellationToken cancellationToken) => throw new NotSupportedException();
     public Task<FolderPage> GetChildFoldersAsync(Guid scanId, string parentPath, CancellationToken cancellationToken = default) => Task.FromResult(new FolderPage([], false));
     public Task<IReadOnlyList<ScanIssueRecord>> GetIssuesAsync(Guid scanId, int limit, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ScanIssueRecord>>([]);
     public Task DeleteScanAsync(Guid scanId, CancellationToken cancellationToken = default) => Task.CompletedTask;

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Dirvexa.Core;
+using Dirvexa.App.Infrastructure;
 
 namespace Dirvexa.App.ViewModels;
 
@@ -12,6 +13,7 @@ public sealed partial class ResultsViewModel(
 {
   private const int PageSize = 200;
   private Guid _scanId;
+  private EntryQuery? _displayedQuery;
   private long _requestGeneration;
   private bool _resettingFilters;
   private CancellationTokenSource? _queryCancellation;
@@ -50,6 +52,19 @@ public sealed partial class ResultsViewModel(
   [ObservableProperty] private bool _areIssuesVisible;
   [ObservableProperty] private bool _isTreeVisible = true;
 
+  [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(ScopeLabel), nameof(ShowFolderTree), nameof(ScopeButton))]
+  private bool _largestFiles;
+
+  [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(CanExport))]
+  private bool _isExporting;
+
+  public string ScopeButton => LargestFiles ? "Back to folder" : "Largest files";
+  public string ScopeLabel => LargestFiles ? "All folders · Largest first" :
+    !string.IsNullOrWhiteSpace(_displayedQuery?.SearchText) ? "All folders · Search results" : SelectedFolderPath;
+  public bool ShowFolderTree => IsTreeVisible && !LargestFiles;
+  public bool CanExport => !IsLoading && !IsExporting && HasEntries && _displayedQuery is not null;
   public bool HasIssues => Issues.Count > 0;
   public bool HasNotice => !string.IsNullOrWhiteSpace(Notice);
   public bool CanGoBack => !IsLoading && CurrentPage > 1;
@@ -58,8 +73,12 @@ public sealed partial class ResultsViewModel(
   public bool HasEntries => Entries.Count > 0;
   public bool IsEmpty => !IsLoading && !HasEntries;
 
+  partial void OnIsTreeVisibleChanged(bool value) => OnPropertyChanged(nameof(ShowFolderTree));
+  partial void OnSelectedFolderPathChanged(string value) => OnPropertyChanged(nameof(ScopeLabel));
+
   partial void OnIsLoadingChanged(bool value)
   {
+    OnPropertyChanged(nameof(CanExport));
     OnPropertyChanged(nameof(IsEmpty));
     OnPropertyChanged(nameof(CanGoBack));
     OnPropertyChanged(nameof(CanGoForward));
@@ -75,6 +94,9 @@ public sealed partial class ResultsViewModel(
 
   internal void Reset()
   {
+    ExportCsvCommand.Cancel();
+    _displayedQuery = null;
+    LargestFiles = false;
     _queryCancellation?.Cancel();
     _queryCancellation = null;
     _requestGeneration++;
@@ -155,7 +177,7 @@ public sealed partial class ResultsViewModel(
 
   public async Task SelectFolderAsync(FolderNodeViewModel? folder)
   {
-    if (folder is null || string.IsNullOrWhiteSpace(folder.FullPath)) return;
+    if (LargestFiles || folder is null || string.IsNullOrWhiteSpace(folder.FullPath)) return;
     SelectedFolderPath = folder.FullPath;
     SearchText = string.Empty;
     CurrentPage = 1;
@@ -164,6 +186,7 @@ public sealed partial class ResultsViewModel(
 
   public async Task SortAsync(EntrySort sort)
   {
+    if (LargestFiles) return;
     if (_sort == sort)
       _sortDirection = _sortDirection == SortDirection.Ascending ? SortDirection.Descending : SortDirection.Ascending;
     else
@@ -175,6 +198,40 @@ public sealed partial class ResultsViewModel(
     }
     CurrentPage = 1;
     await LoadEntriesAsync();
+  }
+
+  [RelayCommand]
+  private async Task ToggleLargestAsync()
+  {
+    LargestFiles = !LargestFiles;
+    await ApplyFiltersAsync();
+  }
+
+  [RelayCommand(IncludeCancelCommand = true)]
+  private async Task ExportCsvAsync(CancellationToken token)
+  {
+    if (!CanExport || _displayedQuery is not { } query) return;
+    IsExporting = true;
+    Notice = string.Empty;
+    try
+    {
+      var path = await fileActions.PickCsvPathAsync();
+      if (path is null || token.IsCancellationRequested) return;
+      Notice = "Exporting all matching rows…";
+      var rows = await CsvExporter.WriteAsync(repository, query, path, token);
+      if (_scanId == query.ScanId) Notice = $"Exported {rows:N0} rows to CSV.";
+    }
+    catch (OperationCanceledException) when (token.IsCancellationRequested)
+    {
+      if (_scanId == query.ScanId) Notice = "Export canceled.";
+    }
+    catch (Exception error)
+    {
+      if (_scanId == query.ScanId)
+        Notice = error is ArgumentException ? "Choose a new .csv filename in a local folder." :
+          "Export failed. Check the folder and free space, then retry.";
+    }
+    finally { IsExporting = false; }
   }
 
   [RelayCommand]
@@ -242,17 +299,21 @@ public sealed partial class ResultsViewModel(
     Notice = string.Empty;
     try
     {
-      var result = await repository.QueryEntriesAsync(new EntryQuery(
+      var query = new EntryQuery(
         _scanId,
-        SelectedFolderPath,
+        LargestFiles ? null : SelectedFolderPath,
         SearchText,
         SelectedCategoryFilter?.Value,
         SelectedHiddenFilter?.Value ?? HiddenFilter.All,
-        _sort,
-        _sortDirection,
+        LargestFiles ? EntrySort.Size : _sort,
+        LargestFiles ? SortDirection.Descending : _sortDirection,
         CurrentPage,
-        PageSize), cancellation.Token);
+        PageSize,
+        FilesOnly: LargestFiles);
+      var result = await repository.QueryEntriesAsync(query, cancellation.Token);
       if (generation != _requestGeneration) return;
+      _displayedQuery = query;
+      OnPropertyChanged(nameof(ScopeLabel));
       Entries.Clear();
       foreach (var item in result.Items) Entries.Add(new EntryItemViewModel(item));
       OnPropertyChanged(nameof(HasEntries));
@@ -266,6 +327,7 @@ public sealed partial class ResultsViewModel(
     catch (Exception)
     {
       if (generation != _requestGeneration) return;
+      _displayedQuery = null;
       ClearEntries();
       Notice = "Results could not be loaded. Try searching again.";
     }

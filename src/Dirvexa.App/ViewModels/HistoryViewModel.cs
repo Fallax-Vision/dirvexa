@@ -19,10 +19,32 @@ public sealed partial class HistoryViewModel(
 
   [ObservableProperty] private string _notice = string.Empty;
 
+  [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(IsComparing))]
+  private ComparisonViewModel? _comparison;
+
+  public bool IsComparing => Comparison is not null;
+  public bool CanCompare => Scans.Count > 1 && !IsLoading;
+  partial void OnIsLoadingChanged(bool value) => OnPropertyChanged(nameof(CanCompare));
+
+  [RelayCommand]
+  private void Compare()
+  {
+    if (CanCompare) Comparison = new ComparisonViewModel(repository, Scans);
+  }
+
+  [RelayCommand]
+  private void CloseComparison()
+  {
+    Comparison?.Cancel();
+    Comparison = null;
+  }
+
   public bool HasScans => Scans.Count > 0;
 
   public async Task ReloadAsync()
   {
+    CloseComparison();
     var generation = ++_loadGeneration;
     IsLoading = true;
     Notice = string.Empty;
@@ -57,11 +79,13 @@ public sealed partial class HistoryViewModel(
 
   internal void Forget(Guid? scanId)
   {
+    CloseComparison();
     ++_loadGeneration;
     if (scanId is null) Scans.Clear();
     else if (Scans.FirstOrDefault(scan => scan.Id == scanId) is { } item) Scans.Remove(item);
     OnPropertyChanged(nameof(HasScans));
     IsLoading = false;
+    OnPropertyChanged(nameof(CanCompare));
   }
 
   private async Task DeleteHistoryAsync(Guid? scanId)

@@ -141,7 +141,15 @@ public sealed record EntryQuery(
   EntrySort Sort,
   SortDirection Direction,
   int Page,
-  int PageSize);
+  int PageSize,
+  bool FilesOnly = false);
+
+public sealed record FileSizeChange(string FullPath, long? Before, long? After)
+{
+  public long Delta => (After ?? 0) - (Before ?? 0);
+}
+
+public sealed record ChangePage(IReadOnlyList<FileSizeChange> Items, bool HasMore);
 
 public sealed record PagedResult<T>(IReadOnlyList<T> Items, long TotalCount, int Page, int PageSize)
 {

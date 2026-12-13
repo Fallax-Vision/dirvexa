@@ -173,6 +173,103 @@ public sealed class UiBehaviorTests
     Assert.Empty(vm.RootPath);
   }
 
+  [AvaloniaTheory]
+  [InlineData("Light")]
+  [InlineData("Dark")]
+  [InlineData("System")]
+  public async Task CompareLargestAndExportWorkAtMinimumSize(string theme)
+  {
+    using var fixture = new UiFixture();
+    var vm = fixture.ViewModel;
+    var repo = fixture.Repository;
+    var root = fixture.Root.Path;
+    var sub = Path.Combine(root, "nested");
+    var now = DateTimeOffset.UtcNow;
+    Application.Current!.RequestedThemeVariant = theme == "Light" ? ThemeVariant.Light :
+      theme == "Dark" ? ThemeVariant.Dark : ThemeVariant.Default;
+    await vm.InitializeAsync();
+    var older = await repo.CreateScanAsync(root, "Example", now.AddDays(-1), TestContext.Current.CancellationToken);
+    await repo.AppendBatchAsync(older, [new(root, Path.Combine(root, "small.txt"), "small.txt", ".txt",
+      EntryKind.File, FileCategory.Documents, 20, now, false)], [], TestContext.Current.CancellationToken);
+    await repo.FinalizeScanAsync(older, ScanStatus.CanceledPartial,
+      new(20, 1, 0, 0, 0, 1, [new(FileCategory.Documents, 1, 20)]), now.AddDays(-1), TestContext.Current.CancellationToken);
+    var newer = await repo.CreateScanAsync(root, "Example", now, TestContext.Current.CancellationToken);
+    await repo.AppendBatchAsync(newer, [
+      new(root, sub, "nested", "", EntryKind.Directory, FileCategory.Other, 0, now, false),
+      new(root, Path.Combine(root, "small.txt"), "small.txt", ".txt", EntryKind.File, FileCategory.Documents, 12, now, false),
+      new(sub, Path.Combine(sub, "large.jpg"), "large.jpg", ".jpg", EntryKind.File, FileCategory.Images, 1500, now, true)
+    ], [], TestContext.Current.CancellationToken);
+    await repo.FinalizeScanAsync(newer, ScanStatus.Completed, new(1512, 2, 1, 1, 0, 0,
+      [new(FileCategory.Documents, 1, 12), new(FileCategory.Images, 1, 1500)]), now, TestContext.Current.CancellationToken);
+    var other = await repo.CreateScanAsync(sub, "Nested", now.AddDays(-2), TestContext.Current.CancellationToken);
+    await repo.FinalizeScanAsync(other, ScanStatus.Completed, new(0, 0, 0, 0, 0, 0, []), now.AddDays(-2), TestContext.Current.CancellationToken);
+
+    var window = new MainWindow { DataContext = vm, Width = 960, Height = 640 };
+    window.Show();
+    try
+    {
+      if (theme == "Dark") window.SetRenderScaling(1.5);
+      await vm.NavigateHistoryCommand.ExecuteAsync(null);
+      vm.History.CompareCommand.Execute(null);
+      var compare = Assert.IsType<ComparisonViewModel>(vm.History.Comparison);
+      Assert.Equal(older, compare.Before!.Scan.Id);
+      Assert.Equal(newer, compare.After!.Scan.Id);
+      Assert.Contains("Incomplete", compare.Warning);
+      Assert.Contains("+1 file ", compare.Summary);
+      Assert.Contains("+1 folder", compare.Summary);
+      Assert.Equal(1500, compare.Rows[0].Delta);
+      Assert.Equal(-8, compare.Rows[^1].Delta);
+      Capture(window, $"compare-{theme}");
+      await compare.FilesCommand.ExecuteAsync(null);
+      Assert.Equal(Path.Combine("nested", "large.jpg"), compare.Rows[0].Label);
+      Assert.Equal(Path.Combine(sub, "large.jpg"), compare.Rows[0].FullPath);
+      Assert.Equal("Added", compare.Rows[0].Change);
+      Assert.Equal("Shrank", compare.Rows[1].Change);
+      Capture(window, $"changes-{theme}");
+      compare.Before = compare.Choices[^1];
+      Assert.False(compare.CanCompareFiles);
+      Assert.Contains("Different roots", compare.Warning);
+      compare.Before = compare.After;
+      Assert.Empty(compare.Rows);
+      Assert.False(compare.CanCompareFiles);
+      vm.History.CloseComparisonCommand.Execute(null);
+      await vm.History.OpenCommand.ExecuteAsync(vm.History.Scans[0]);
+      var results = vm.Results;
+      Assert.Equal(2, results.Entries.Count);
+      results.SelectedEntry = results.Entries[0];
+      await results.ToggleLargestCommand.ExecuteAsync(null);
+      Assert.Null(results.SelectedEntry);
+      Assert.Equal(new[] { "large.jpg", "small.txt" }, results.Entries.Select(entry => entry.Name));
+      Assert.False(results.ShowFolderTree);
+      Capture(window, $"largest-{theme}");
+      var export = Assert.Single(window.GetVisualDescendants().OfType<Button>(),
+        b => b.IsEffectivelyVisible && Equals(b.Content, "Export CSV"));
+      Assert.True(export.IsEffectivelyEnabled);
+      Assert.True(export.Focus());
+      Assert.Same(export, window.FocusManager!.GetFocusedElement());
+      window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+      Assert.NotSame(export, window.FocusManager.GetFocusedElement());
+      results.SearchText = "large";
+      await results.ApplyFiltersCommand.ExecuteAsync(null);
+      Assert.Single(results.Entries);
+      results.SearchText = "unsubmitted text";
+      await results.ExportCsvCommand.ExecuteAsync(null);
+      Assert.True(results.CanExport);
+      fixture.Actions.CsvPath = Path.Combine(root, "saved.csv");
+      await results.ExportCsvCommand.ExecuteAsync(null);
+      var csv = await File.ReadAllTextAsync(fixture.Actions.CsvPath, TestContext.Current.CancellationToken);
+      Assert.Contains("large.jpg", csv);
+      Assert.DoesNotContain("small.txt", csv);
+      await results.ExportCsvCommand.ExecuteAsync(null);
+      Assert.Contains("new .csv", results.Notice);
+      await results.ClearSearchCommand.ExecuteAsync(null);
+      await results.ToggleLargestCommand.ExecuteAsync(null);
+      Assert.Contains(results.Entries, item => item.Name == "nested");
+      Assert.DoesNotContain(results.Entries, item => item.Name == "large.jpg");
+    }
+    finally { window.Close(); }
+  }
+
   private static void Capture(Window window, string name)
   {
     Dispatcher.UIThread.RunJobs();
@@ -194,6 +291,7 @@ public sealed class UiBehaviorTests
     public TemporaryDirectory Root { get; } = TemporaryDirectory.Create();
     private TemporaryDirectory Data { get; } = TemporaryDirectory.Create();
     public SqliteScanRepository Repository { get; }
+    public TestFileActions Actions { get; } = new();
     public ControlledScanner Scanner { get; }
     public MainWindowViewModel ViewModel { get; }
     public UiFixture()
@@ -201,8 +299,8 @@ public sealed class UiBehaviorTests
       var paths = new AppPaths(Data.Path);
       Repository = new(paths);
       Scanner = new(Repository);
-      ViewModel = new(Scanner, Repository, new(paths), paths, new TestFileActions(), new TestUpdates(),
-        SemanticVersion.Parse("0.4.0"), AppDistribution.Portable, () => Task.FromResult<string?>(null),
+      ViewModel = new(Scanner, Repository, new(paths), paths, Actions, new TestUpdates(),
+        SemanticVersion.Parse("0.5.0"), AppDistribution.Portable, () => Task.FromResult<string?>(null),
         _ => { }, new(paths));
     }
     public void Dispose() { Data.Dispose(); Root.Dispose(); }
@@ -210,6 +308,8 @@ public sealed class UiBehaviorTests
 
   private sealed class TestFileActions : IPlatformFileActions
   {
+    public string? CsvPath { get; set; }
+    public Task<string?> PickCsvPathAsync() => Task.FromResult(CsvPath);
     public Task CopyPathAsync(string path) => Task.FromException(new InvalidOperationException("Clipboard unavailable in test"));
     public Task OpenAsync(string path) => Task.CompletedTask;
     public Task RevealAsync(string path) => Task.CompletedTask;

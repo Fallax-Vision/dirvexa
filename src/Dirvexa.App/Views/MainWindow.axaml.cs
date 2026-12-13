@@ -56,7 +56,7 @@ public partial class MainWindow : Window
 
   private async void OnClosing(object? sender, WindowClosingEventArgs eventArgs)
   {
-    if (_allowClose || DataContext is not MainWindowViewModel viewModel || !viewModel.IsScanRunning) return;
+    if (_allowClose || DataContext is not MainWindowViewModel viewModel || (!viewModel.IsScanRunning && !viewModel.Results.IsExporting)) return;
     eventArgs.Cancel = true;
     if (_closePending) return;
     _closePending = true;

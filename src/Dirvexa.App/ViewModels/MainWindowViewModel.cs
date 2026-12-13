@@ -160,6 +160,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
   public async Task<bool> HandleCloseRequestAsync()
   {
+    if (Results.ExportCsvCommand.ExecutionTask is { IsCompleted: false } export)
+    {
+      Results.ExportCsvCommand.Cancel();
+      await export;
+    }
     if (!IsScanRunning) return true;
     var choice = await ShowDialogAsync(
       "A scan is still running",
