@@ -10,6 +10,12 @@ public partial class ResultsView : UserControl
 {
   public ResultsView() => InitializeComponent();
 
+  private void OnBreadcrumbScrollChanged(object? sender, ScrollChangedEventArgs args)
+  {
+    if (sender is ScrollViewer viewer && args.ExtentDelta.X != 0)
+      viewer.Offset = new Avalonia.Vector(viewer.ScrollBarMaximum.X, 0);
+  }
+
   private async void OnFolderSelectionChanged(object? sender, SelectionChangedEventArgs eventArgs)
   {
     if (DataContext is ResultsViewModel viewModel && sender is TreeView tree)

@@ -142,7 +142,19 @@ public sealed record EntryQuery(
   SortDirection Direction,
   int Page,
   int PageSize,
-  bool FilesOnly = false);
+  bool FilesOnly = false,
+  bool RecursiveFolders = false,
+  FileFilters? Filters = null);
+
+public sealed record FileFilters(
+  long? MinBytes = null,
+  long? MaxBytes = null,
+  DateOnly? ModifiedFrom = null,
+  DateOnly? ModifiedThrough = null,
+  string? Extension = null,
+  string? PathContains = null);
+
+public sealed record StorageGroup(string Label, long FileCount, long Bytes, FileFilters Filters, double Share);
 
 public sealed record FileSizeChange(string FullPath, long? Before, long? After)
 {

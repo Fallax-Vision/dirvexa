@@ -9,7 +9,8 @@ namespace Dirvexa.App.ViewModels;
 public sealed partial class ResultsViewModel(
   IScanRepository repository,
   IPlatformFileActions fileActions,
-  Func<Task> newScan) : ObservableObject
+  Func<Task> newScan,
+  Func<string, Task> rescan) : ObservableObject
 {
   private const int PageSize = 200;
   private Guid _scanId;
@@ -53,28 +54,20 @@ public sealed partial class ResultsViewModel(
   [ObservableProperty] private bool _isTreeVisible = true;
 
   [ObservableProperty]
-  [NotifyPropertyChangedFor(nameof(ScopeLabel), nameof(ShowFolderTree), nameof(ScopeButton))]
-  private bool _largestFiles;
-
-  [ObservableProperty]
   [NotifyPropertyChangedFor(nameof(CanExport))]
   private bool _isExporting;
 
-  public string ScopeButton => LargestFiles ? "Back to folder" : "Largest files";
-  public string ScopeLabel => LargestFiles ? "All folders · Largest first" :
-    !string.IsNullOrWhiteSpace(_displayedQuery?.SearchText) ? "All folders · Search results" : SelectedFolderPath;
-  public bool ShowFolderTree => IsTreeVisible && !LargestFiles;
-  public bool CanExport => !IsLoading && !IsExporting && HasEntries && _displayedQuery is not null;
+  public bool CanExport => !IsLoading && !IsExporting && (HasEntries || Groups.Count > 0) && _displayedQuery is not null;
   public bool HasIssues => Issues.Count > 0;
   public bool HasNotice => !string.IsNullOrWhiteSpace(Notice);
   public bool CanGoBack => !IsLoading && CurrentPage > 1;
   public bool CanGoForward => !IsLoading && CurrentPage < TotalPages;
   public bool HasSelectedEntry => SelectedEntry is not null;
   public bool HasEntries => Entries.Count > 0;
-  public bool IsEmpty => !IsLoading && !HasEntries;
+  public bool IsEmpty => !IsLoading && !HasEntries && Groups.Count == 0;
 
   partial void OnIsTreeVisibleChanged(bool value) => OnPropertyChanged(nameof(ShowFolderTree));
-  partial void OnSelectedFolderPathChanged(string value) => OnPropertyChanged(nameof(ScopeLabel));
+  partial void OnSelectedFolderPathChanged(string value) => UpdateBreadcrumbs();
 
   partial void OnIsLoadingChanged(bool value)
   {
@@ -88,7 +81,11 @@ public sealed partial class ResultsViewModel(
   partial void OnSelectedHiddenFilterChanged(HiddenFilterViewModel? value) { if (!_resettingFilters) _ = ApplyFiltersAsync(); }
 
   partial void OnNoticeChanged(string value) => OnPropertyChanged(nameof(HasNotice));
-  partial void OnSelectedEntryChanged(EntryItemViewModel? value) => OnPropertyChanged(nameof(HasSelectedEntry));
+  partial void OnSelectedEntryChanged(EntryItemViewModel? value)
+  {
+    OnPropertyChanged(nameof(HasSelectedEntry));
+    OnPropertyChanged(nameof(CanBrowseEntry));
+  }
 
   internal Guid ScanId => _scanId;
 
@@ -96,7 +93,10 @@ public sealed partial class ResultsViewModel(
   {
     ExportCsvCommand.Cancel();
     _displayedQuery = null;
-    LargestFiles = false;
+    SetMode(ResultMode.Browse);
+    SetFilters(null);
+    SelectedNode = null;
+    EditingFilters = false;
     _queryCancellation?.Cancel();
     _queryCancellation = null;
     _requestGeneration++;
@@ -117,6 +117,7 @@ public sealed partial class ResultsViewModel(
   private void ClearEntries()
   {
     Entries.Clear();
+    Groups = [];
     CurrentPage = TotalPages = 1;
     ResultCount = "0 items";
     OnPropertyChanged(nameof(HasEntries));
@@ -147,6 +148,7 @@ public sealed partial class ResultsViewModel(
       Reset();
       throw;
     }
+    _snapshotDate = DateOnly.FromDateTime((scan.CompletedAt ?? scan.StartedAt).LocalDateTime);
     Title = scan.DisplayName;
     RootPath = scan.RootPath;
     SelectedFolderPath = scan.RootPath;
@@ -177,16 +179,13 @@ public sealed partial class ResultsViewModel(
 
   public async Task SelectFolderAsync(FolderNodeViewModel? folder)
   {
-    if (LargestFiles || folder is null || string.IsNullOrWhiteSpace(folder.FullPath)) return;
-    SelectedFolderPath = folder.FullPath;
-    SearchText = string.Empty;
-    CurrentPage = 1;
-    await LoadEntriesAsync();
+    if (!IsBrowsing || folder is null || string.IsNullOrWhiteSpace(folder.FullPath)) return;
+    await BrowseAsync(folder.FullPath);
   }
 
   public async Task SortAsync(EntrySort sort)
   {
-    if (LargestFiles) return;
+    if (!IsBrowsing) return;
     if (_sort == sort)
       _sortDirection = _sortDirection == SortDirection.Ascending ? SortDirection.Descending : SortDirection.Ascending;
     else
@@ -203,7 +202,7 @@ public sealed partial class ResultsViewModel(
   [RelayCommand]
   private async Task ToggleLargestAsync()
   {
-    LargestFiles = !LargestFiles;
+    SetMode(LargestFiles ? ResultMode.Browse : ResultMode.LargestFiles);
     await ApplyFiltersAsync();
   }
 
@@ -245,6 +244,11 @@ public sealed partial class ResultsViewModel(
   private async Task ClearSearchAsync()
   {
     SearchText = string.Empty;
+    SetFilters(null);
+    _resettingFilters = true;
+    SelectedCategoryFilter = CategoryFilters[0];
+    SelectedHiddenFilter = HiddenFilters[0];
+    _resettingFilters = false;
     CurrentPage = 1;
     await LoadEntriesAsync();
   }
@@ -264,6 +268,9 @@ public sealed partial class ResultsViewModel(
     CurrentPage++;
     await LoadEntriesAsync();
   }
+
+  [RelayCommand]
+  private Task RescanAsync() => rescan(RootPath);
 
   [RelayCommand]
   private Task NewScanAsync() => newScan();
@@ -301,25 +308,41 @@ public sealed partial class ResultsViewModel(
     {
       var query = new EntryQuery(
         _scanId,
-        LargestFiles ? null : SelectedFolderPath,
+        IsBrowsing && _filters is null ? SelectedFolderPath : null,
         SearchText,
-        SelectedCategoryFilter?.Value,
+        LargestFolders ? null : SelectedCategoryFilter?.Value,
         SelectedHiddenFilter?.Value ?? HiddenFilter.All,
-        LargestFiles ? EntrySort.Size : _sort,
-        LargestFiles ? SortDirection.Descending : _sortDirection,
+        IsBrowsing ? _sort : EntrySort.Size,
+        IsBrowsing ? _sortDirection : SortDirection.Descending,
         CurrentPage,
         PageSize,
-        FilesOnly: LargestFiles);
-      var result = await repository.QueryEntriesAsync(query, cancellation.Token);
-      if (generation != _requestGeneration) return;
+        FilesOnly: LargestFiles || IsBreakdown,
+        RecursiveFolders: LargestFolders,
+        Filters: LargestFolders ? null : _filters);
+      if (IsBreakdown)
+      {
+        var ageAt = SelectedView.Mode == ResultMode.FileAge ? _snapshotDate : (DateOnly?)null;
+        var result = await repository.GetBreakdownAsync(query, ageAt, cancellation.Token);
+        if (generation != _requestGeneration) return;
+        Entries.Clear();
+        Groups = result.Items.Select(group => new StorageRow(group)).ToArray();
+        TotalPages = result.TotalPages;
+        ResultCount = $"{result.TotalCount:N0} {(result.TotalCount == 1 ? "group" : "groups")}";
+      }
+      else
+      {
+        var result = await repository.QueryEntriesAsync(query, cancellation.Token);
+        if (generation != _requestGeneration) return;
+        Groups = [];
+        Entries.Clear();
+        foreach (var item in result.Items) Entries.Add(new EntryItemViewModel(item, LargestFolders));
+        TotalPages = result.TotalPages;
+        ResultCount = $"{result.TotalCount:N0} {(result.TotalCount == 1 ? "item" : "items")}";
+      }
       _displayedQuery = query;
-      OnPropertyChanged(nameof(ScopeLabel));
-      Entries.Clear();
-      foreach (var item in result.Items) Entries.Add(new EntryItemViewModel(item));
+      OnPropertyChanged(nameof(ShowBreadcrumbs));
       OnPropertyChanged(nameof(HasEntries));
       OnPropertyChanged(nameof(IsEmpty));
-      TotalPages = result.TotalPages;
-      ResultCount = $"{result.TotalCount:N0} {(result.TotalCount == 1 ? "item" : "items")}";
       OnPropertyChanged(nameof(CanGoBack));
       OnPropertyChanged(nameof(CanGoForward));
     }

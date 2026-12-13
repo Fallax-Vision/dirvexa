@@ -8,7 +8,8 @@ namespace Dirvexa.App.ViewModels;
 public sealed partial class HistoryViewModel(
   IScanRepository repository,
   Func<Guid, Task> openScan,
-  Func<string, string, Task<bool>> confirm) : ObservableObject
+  Func<string, string, Task<bool>> confirm,
+  Func<string, Task> rescan) : ObservableObject
 {
   private long _loadGeneration;
   internal event Action<Guid?>? SnapshotsRemoved;
@@ -68,6 +69,10 @@ public sealed partial class HistoryViewModel(
 
   [RelayCommand]
   private Task OpenAsync(ScanListItemViewModel? scan) => scan is null ? Task.CompletedTask : openScan(scan.Id);
+
+  [RelayCommand]
+  private Task RescanAsync(ScanListItemViewModel? scan) =>
+    scan is null || IsLoading || !Scans.Contains(scan) ? Task.CompletedTask : rescan(scan.RootPath);
 
   [RelayCommand]
   private async Task DeleteAsync(ScanListItemViewModel? scan)

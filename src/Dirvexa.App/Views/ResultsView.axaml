@@ -46,12 +46,15 @@
               <DataTemplate><TextBlock Text="{Binding}" ToolTip.Tip="{Binding}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" Margin="4,2" /></DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-          <Button Content="New Scan" Command="{Binding NewScanCommand}" HorizontalAlignment="Stretch" />
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+            <Button Content="Rescan" Command="{Binding RescanCommand}" IsEnabled="{Binding !IsExporting}" HorizontalAlignment="Stretch" />
+            <Button Grid.Column="1" Content="New Scan" Command="{Binding NewScanCommand}" HorizontalAlignment="Stretch" />
+          </Grid>
         </StackPanel>
       </Grid>
     </Border>
 
-    <Border Grid.Column="2" Classes="card" Padding="0" ClipToBounds="True">
+    <Border Grid.Column="2" IsVisible="{Binding !EditingFilters}" Classes="card" Padding="0" ClipToBounds="True">
       <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="16,14,16,10">
           <StackPanel Spacing="2">
@@ -62,35 +65,61 @@
           <TextBlock Grid.Column="1" Text="{Binding ResultCount}" Classes="muted" FontSize="11" VerticalAlignment="Center" />
         </Grid>
 
-        <Grid Grid.Row="1" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="8" RowSpacing="8" Margin="16,0,16,10">
-          <TextBox Grid.Column="0" Text="{Binding SearchText}" PlaceholderText="Search this scan..."
+        <Grid Grid.Row="1" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" RowSpacing="8" Margin="16,0,16,8">
+          <TextBox Text="{Binding SearchText}" PlaceholderText="Search this scan..."
                    KeyDown="OnSearchKeyDown" AutomationProperties.Name="Search scan results" />
-          <Button Grid.Column="1" Width="72" Content="Search" Command="{Binding ApplyFiltersCommand}" />
-          <ComboBox Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch" AutomationProperties.Name="Category filter" ItemsSource="{Binding CategoryFilters}" SelectedItem="{Binding SelectedCategoryFilter}" />
-          <ComboBox Grid.Row="1" Grid.Column="1" Width="150" AutomationProperties.Name="Visibility filter" ItemsSource="{Binding HiddenFilters}" SelectedItem="{Binding SelectedHiddenFilter}" />
+          <Button Grid.Column="1" Content="Search" Command="{Binding ApplyFiltersCommand}" />
+          <Button Grid.Column="2" Content="{Binding FilterLabel}" Command="{Binding EditFiltersCommand}"
+                  IsEnabled="{Binding !LargestFolders}" ToolTip.Tip="Filter files by size, date, extension or path" />
+          <Grid Grid.Row="1" Grid.ColumnSpan="3" ColumnDefinitions="170,*,150" ColumnSpacing="8">
+            <ComboBox ItemsSource="{Binding ViewChoices}" SelectedItem="{Binding SelectedView, Mode=TwoWay}"
+                      HorizontalAlignment="Stretch" AutomationProperties.Name="Results view" />
+            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Category filter"
+                      IsEnabled="{Binding !LargestFolders}" ItemsSource="{Binding CategoryFilters}" SelectedItem="{Binding SelectedCategoryFilter}" />
+            <ComboBox Grid.Column="2" HorizontalAlignment="Stretch" AutomationProperties.Name="Visibility filter"
+                      ItemsSource="{Binding HiddenFilters}" SelectedItem="{Binding SelectedHiddenFilter}" />
+          </Grid>
         </Grid>
 
-        <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="6" Margin="8,0,11,8">
-          <Button Grid.Column="0" Classes="quiet" IsVisible="{Binding !LargestFiles}" Command="{Binding ToggleTreeCommand}" ToolTip.Tip="Show or hide folder tree">
+        <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6" Margin="8,0,11,8">
+          <Button Classes="quiet" IsVisible="{Binding IsBrowsing}" Command="{Binding ToggleTreeCommand}" ToolTip.Tip="Show or hide folder tree">
             <StackPanel Orientation="Horizontal" Spacing="5">
               <icons:FluentIcon Icon="PanelLeft" IconVariant="Regular" FontSize="14" />
               <TextBlock Text="Folders" />
             </StackPanel>
           </Button>
-          <Button Grid.Column="1" Content="{Binding ScopeButton}" Command="{Binding ToggleLargestCommand}" />
-          <TextBlock Grid.Column="2" Text="{Binding ScopeLabel}" ToolTip.Tip="{Binding ScopeLabel}" Classes="muted" FontSize="11"
-                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="6,0" />
-          <Button Grid.Column="3" Classes="link" Content="Clear" Command="{Binding ClearSearchCommand}" />
-          <Button Grid.Column="4" Content="Export CSV" IsVisible="{Binding !IsExporting}" IsEnabled="{Binding CanExport}"
-                  Command="{Binding ExportCsvCommand}" ToolTip.Tip="Save all matching rows, including full paths, to a new local file" />
-          <Button Grid.Column="4" Content="Cancel export" IsVisible="{Binding IsExporting}" Command="{Binding ExportCsvCancelCommand}" />
+          <ScrollViewer Grid.Column="1" IsVisible="{Binding ShowBreadcrumbs}" HorizontalScrollBarVisibility="Auto"
+                        VerticalScrollBarVisibility="Disabled" ScrollChanged="OnBreadcrumbScrollChanged">
+            <ItemsControl ItemsSource="{Binding Breadcrumbs}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:Breadcrumb">
+                  <Button Classes="link" Command="{Binding $parent[UserControl].DataContext.FollowBreadcrumbCommand}"
+                          CommandParameter="{Binding}" ToolTip.Tip="{Binding FullPath}" AutomationProperties.Name="{Binding FullPath}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <TextBlock Text="›" Classes="muted" />
+                      <TextBlock Text="{Binding Label}" MaxWidth="154" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+          <TextBlock Grid.Column="1" IsVisible="{Binding !ShowBreadcrumbs}" Text="{Binding ScopeLabel}" ToolTip.Tip="{Binding ScopeLabel}"
+                     Classes="muted" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="6,0" />
+          <Button Grid.Column="2" Classes="link" Content="Clear" Command="{Binding ClearSearchCommand}" ToolTip.Tip="Clear search and filters" />
+          <Button Grid.Column="3" Content="Export CSV" IsVisible="{Binding !IsExporting}" IsEnabled="{Binding CanExport}"
+                  Command="{Binding ExportCsvCommand}" ToolTip.Tip="Export all matching items, including underlying files in grouped views" />
+          <Button Grid.Column="3" Content="Cancel export" IsVisible="{Binding IsExporting}" Command="{Binding ExportCsvCancelCommand}" />
         </Grid>
 
         <Grid Grid.Row="3" ColumnDefinitions="Auto,*" MinHeight="160">
           <Border Grid.Column="0" Width="210" Background="{DynamicResource SurfaceBrush}"
                   BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,1,0"
                   IsVisible="{Binding ShowFolderTree}" Padding="8">
-            <TreeView ItemsSource="{Binding FolderRoots}" SelectionChanged="OnFolderSelectionChanged">
+            <TreeView ItemsSource="{Binding FolderRoots}" SelectedItem="{Binding SelectedNode, Mode=TwoWay}" SelectionChanged="OnFolderSelectionChanged">
               <TreeView.Styles>
                 <Style Selector="TreeViewItem"><Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" /></Style>
               </TreeView.Styles>
@@ -110,7 +139,7 @@
             <Grid RowDefinitions="*,Auto">
               <ProgressBar Grid.Row="0" VerticalAlignment="Top" IsVisible="{Binding IsLoading}" IsIndeterminate="True" Classes="scan-progress" ZIndex="10" />
               <DataGrid Grid.Row="0" IsEnabled="{Binding !IsLoading}" ItemsSource="{Binding Entries}" SelectedItem="{Binding SelectedEntry}"
-                        IsReadOnly="True" CanUserSortColumns="{Binding !LargestFiles}" AutoGenerateColumns="False" Sorting="OnSorting"
+                        IsReadOnly="True" CanUserSortColumns="{Binding IsBrowsing}" AutoGenerateColumns="False" Sorting="OnSorting"
                         BorderThickness="0" IsVisible="{Binding HasEntries}">
                 <DataGrid.Columns>
                   <DataGridTextColumn FontSize="12" Header="Name" Binding="{Binding Name}" Width="2*" SortMemberPath="Name" />
@@ -121,6 +150,26 @@
                 </DataGrid.Columns>
               </DataGrid>
 
+              <ScrollViewer IsVisible="{Binding IsBreakdown}" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding Groups}" IsEnabled="{Binding !IsLoading}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:StorageRow">
+                      <Button Classes="quiet" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                              Command="{Binding $parent[UserControl].DataContext.InspectGroupCommand}" CommandParameter="{Binding}">
+                        <Grid ColumnDefinitions="1.5*,*,58,106,92,Auto" ColumnSpacing="8">
+                          <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Label}" />
+                          <ProgressBar Grid.Column="1" Classes="scan-progress" MinWidth="0" Maximum="1" Value="{Binding Group.Share}"
+                                       VerticalAlignment="Center" AutomationProperties.Name="Share of matching bytes" />
+                          <TextBlock Grid.Column="2" Text="{Binding Share}" HorizontalAlignment="Right" Classes="muted" />
+                          <TextBlock Grid.Column="3" Text="{Binding Count}" HorizontalAlignment="Right" Classes="muted" />
+                          <TextBlock Grid.Column="4" Text="{Binding Size}" HorizontalAlignment="Right" FontWeight="SemiBold" />
+                          <TextBlock Grid.Column="5" Text="View files ›" Foreground="{DynamicResource AccentBrush}" />
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
               <StackPanel Grid.Row="0" IsVisible="{Binding IsEmpty}" HorizontalAlignment="Center"
                           VerticalAlignment="Center" Spacing="5">
                 <TextBlock Text="No items match this view" FontWeight="Bold" HorizontalAlignment="Center" />
@@ -131,6 +180,7 @@
                 <TextBlock Text="{Binding SelectedEntry.FullPath}" ToolTip.Tip="{Binding SelectedEntry.FullPath}" Classes="muted" FontSize="11"
                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
+                  <Button Content="Browse" IsVisible="{Binding CanBrowseEntry}" Command="{Binding BrowseEntryCommand}" />
                   <Button MinWidth="82" Content="Copy path" Command="{Binding CopyPathCommand}" />
                   <Button MinWidth="82" Content="Reveal" Command="{Binding RevealEntryCommand}" />
                   <Button MinWidth="82" Content="Open" Command="{Binding OpenEntryCommand}" />
@@ -149,6 +199,47 @@
             <TextBlock Text="{Binding TotalPages, StringFormat='of {0}'}" Classes="muted" FontSize="11" VerticalAlignment="Center" />
             <Button Content="Next" Command="{Binding NextPageCommand}" IsEnabled="{Binding CanGoForward}" />
           </StackPanel>
+        </Grid>
+      </Grid>
+    </Border>
+    <Border Grid.Column="2" Classes="card" Padding="20" IsVisible="{Binding EditingFilters}">
+      <Grid RowDefinitions="Auto,*,Auto" RowSpacing="12">
+        <StackPanel Spacing="4">
+          <TextBlock Text="File filters" Classes="page-title" />
+          <TextBlock Text="Search all folders in this snapshot. Leave any field blank to skip it."
+                     TextWrapping="Wrap" Classes="muted" FontSize="12" />
+        </StackPanel>
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Spacing="12">
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="5">
+              <TextBlock Text="Minimum size" />
+              <TextBlock Grid.Column="1" Text="Maximum size" />
+              <TextBox Grid.Row="1" Text="{Binding Editor.Minimum}" PlaceholderText="e.g. 500 KB" AutomationProperties.Name="Minimum size" />
+              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Editor.Maximum}" PlaceholderText="e.g. 2 GB" AutomationProperties.Name="Maximum size" />
+              <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Classes="muted" FontSize="11" TextWrapping="Wrap"
+                         Text="Enter bytes or use KB, MB, GB or TB. 1 KB equals 1,024 bytes." />
+            </Grid>
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="5">
+              <TextBlock Text="Modified from" />
+              <TextBlock Grid.Column="1" Text="Modified through" />
+              <TextBox Grid.Row="1" Text="{Binding Editor.From}" PlaceholderText="YYYY-MM-DD" AutomationProperties.Name="Modified from" />
+              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Editor.Through}" PlaceholderText="YYYY-MM-DD" AutomationProperties.Name="Modified through" />
+              <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Classes="muted" FontSize="11" Text="Both dates are included, in local time." />
+            </Grid>
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="5">
+              <TextBlock Text="Extension" />
+              <TextBlock Grid.Column="1" Text="Path contains" />
+              <TextBox Grid.Row="1" Text="{Binding Editor.Extension}" PlaceholderText="e.g. .jpg" AutomationProperties.Name="Extension" />
+              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Editor.PathText}" PlaceholderText="Part of a path" AutomationProperties.Name="Path contains" />
+              <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Classes="muted" FontSize="11" Text="Enter a single dot to find files without an extension." />
+            </Grid>
+            <TextBlock Text="{Binding Editor.Error}" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
+          </StackPanel>
+        </ScrollViewer>
+        <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+          <Button Content="Reset" Command="{Binding ResetEditorCommand}" />
+          <Button Grid.Column="2" Content="Cancel" Command="{Binding CancelFiltersCommand}" />
+          <Button Grid.Column="3" Content="Apply filters" Classes="primary" Command="{Binding SaveFiltersCommand}" />
         </Grid>
       </Grid>
     </Border>

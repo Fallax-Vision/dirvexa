@@ -18,7 +18,8 @@ public sealed class ScanListItemViewModel(ScanRecord record)
     _ => "Completed"
   };
   public string Completed => Record.CompletedAt?.ToLocalTime().ToString("MMM d, yyyy · h:mm tt") ?? "In progress";
-  public string Counts => $"{Record.Totals.FileCount:N0} files · {Record.Totals.FolderCount:N0} folders";
+  public string Counts => $"{Record.Totals.FileCount:N0} {(Record.Totals.FileCount == 1 ? "file" : "files")} · " +
+    $"{Record.Totals.FolderCount:N0} {(Record.Totals.FolderCount == 1 ? "folder" : "folders")}";
 }
 
 public sealed record SummaryMetricViewModel(string Label, string Value, string Detail = "");
@@ -33,12 +34,12 @@ public sealed record HiddenFilterViewModel(string Label, HiddenFilter Value)
   public override string ToString() => Label;
 }
 
-public sealed class EntryItemViewModel(ScanEntryRecord entry)
+public sealed class EntryItemViewModel(ScanEntryRecord entry, bool hasFolderSize = false)
 {
   public ScanEntryRecord Entry { get; } = entry;
   public string Name => Entry.Name;
   public string Kind => Entry.Kind == EntryKind.Directory ? "Folder" : CategoryNames.For(Entry.Category);
-  public string Size => Entry.Kind == EntryKind.Directory ? "—" : ByteFormatter.Format(Entry.SizeBytes);
+  public string Size => Entry.Kind == EntryKind.Directory && !hasFolderSize ? "—" : ByteFormatter.Format(Entry.SizeBytes);
   public string Modified => Entry.ModifiedAt.ToLocalTime().ToString("MMM d, yyyy  h:mm tt");
   public string FullPath => Entry.FullPath;
   public string Hidden => Entry.IsHidden ? "Hidden" : string.Empty;

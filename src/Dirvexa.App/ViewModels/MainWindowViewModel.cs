@@ -55,8 +55,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     _repository = repository;
     _log = log;
     ScanLanding = new ScanLandingViewModel(repository, pickFolder, StartScanAsync, OpenScanAsync, NavigateHistoryAsync);
-    Results = new ResultsViewModel(repository, fileActions, NewScanAsync);
-    History = new HistoryViewModel(repository, OpenScanAsync, ConfirmAsync);
+    Results = new ResultsViewModel(repository, fileActions, NewScanAsync, RescanAsync);
+    History = new HistoryViewModel(repository, OpenScanAsync, ConfirmAsync, RescanAsync);
     Settings = new SettingsViewModel(
       settingsService,
       paths,
@@ -190,6 +190,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
   [RelayCommand]
   private void ChooseDialogCancel() => CompleteDialog(DialogChoice.Cancel);
+
+  private async Task RescanAsync(string root)
+  {
+    if (IsScanRunning || ScanLanding.IsStarting) { NavigateScan(); return; }
+    if (!IsReady || _openingSnapshot || Results.IsExporting || string.IsNullOrEmpty(root)) return;
+    _scanWorkspace = ScanLanding;
+    ScanLanding.PathInput = root;
+    NavigateScan();
+    await ScanLanding.StartCommand.ExecuteAsync(null);
+  }
 
   private async Task StartScanAsync(string input)
   {

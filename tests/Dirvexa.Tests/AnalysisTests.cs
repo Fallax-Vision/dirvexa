@@ -19,6 +19,105 @@ public sealed class AnalysisTests
     return id;
   }
 
+  private static EntryQuery All(Guid id) =>
+    new(id, null, null, null, HiddenFilter.All, EntrySort.Size, SortDirection.Descending, 1, 200);
+
+  [Fact]
+  public async Task FolderRankingIncludesDescendantsEmptyFoldersAndStreamsAllPages()
+  {
+    using var data = TemporaryDirectory.Create();
+    var token = TestContext.Current.CancellationToken;
+    var repo = new SqliteScanRepository(new(data.Path));
+    await repo.InitializeAsync(token);
+    ScanEntryDraft Folder(string path) => new(Path.GetDirectoryName(path)!, path, Path.GetFileName(path), "",
+      EntryKind.Directory, FileCategory.Other, 0, DateTimeOffset.UnixEpoch, false);
+    var parent = Path.Combine(Root, "one");
+    var child = Path.Combine(parent, "two");
+    var sibling = Path.Combine(Root, "one-more");
+    var id = await SaveAsync(repo, Folder(parent), Folder(child), Folder(sibling), Folder(Path.Combine(Root, "empty")),
+      FileEntry("root.txt", 9999), FileEntry("a", 5) with { ParentPath = parent, FullPath = Path.Combine(parent, "a") },
+      FileEntry("b", 20, true) with { ParentPath = child, FullPath = Path.Combine(child, "b") },
+      FileEntry("c", 10) with { ParentPath = sibling, FullPath = Path.Combine(sibling, "c") });
+    await SaveAsync(repo, Folder(parent), FileEntry("d", 100) with { ParentPath = parent, FullPath = Path.Combine(parent, "d") });
+    var query = All(id) with { RecursiveFolders = true, PageSize = 2 };
+    var first = await repo.QueryEntriesAsync(query, token);
+    var second = await repo.QueryEntriesAsync(query with { Page = 2 }, token);
+    Assert.Equal(4, first.TotalCount);
+    Assert.Equal(new long[] { 25, 20, 10, 0 }, first.Items.Concat(second.Items).Select(row => row.SizeBytes));
+    Assert.Equal(parent, first.Items[0].FullPath);
+    var path = Path.Combine(data.Path, "folders.csv");
+    Assert.Equal(4, await CsvExporter.WriteAsync(repo, query, path, token));
+    Assert.Contains("\"one\",Directory,,25,", await File.ReadAllTextAsync(path, token));
+  }
+
+  [Fact]
+  public async Task AgeAndExtensionGroupsDrillIntoTheSameFiles()
+  {
+    using var data = TemporaryDirectory.Create();
+    var token = TestContext.Current.CancellationToken;
+    var repo = new SqliteScanRepository(new(data.Path));
+    await repo.InitializeAsync(token);
+    var day = new DateOnly(2025, 11, 1);
+    int[] ages = [0, 29, 30, 89, 90, 364, 365, 1094, 1095];
+    var id = await SaveAsync(repo, ages.Select((age, i) => FileEntry($"item{i}", 10) with
+    {
+      ModifiedAt = new DateTimeOffset(day.AddDays(-age).ToDateTime(TimeOnly.MaxValue, DateTimeKind.Local)),
+      Extension = i == 0 ? "" : i % 2 == 0 ? ".txt" : ".TXT"
+    }).ToArray());
+    var query = All(id);
+    var result = await repo.GetBreakdownAsync(query, day, token);
+    Assert.Equal(new long[] { 2, 2, 2, 2, 1 }, result.Items.Select(row => row.FileCount));
+    foreach (var group in result.Items)
+    {
+      var matches = await repo.QueryEntriesAsync(query with { Filters = group.Filters }, token);
+      Assert.Equal(group.FileCount, matches.TotalCount);
+      Assert.Equal(group.Bytes, matches.Items.Sum(item => item.SizeBytes));
+    }
+    var ext = await repo.GetBreakdownAsync(query with { PageSize = 1 }, null, token);
+    Assert.Equal(2, ext.TotalPages);
+    Assert.Equal(".txt", ext.Items[0].Label);
+    Assert.Equal(80, ext.Items[0].Bytes);
+    Assert.Equal(80d / 90, ext.Items[0].Share, 6);
+    var empty = await repo.GetBreakdownAsync(query with { Page = 2, PageSize = 1 }, null, token);
+    Assert.Equal("No extension", empty.Items[0].Label);
+    Assert.Single((await repo.QueryEntriesAsync(query with { Filters = empty.Items[0].Filters }, token)).Items);
+  }
+
+  [Fact]
+  public async Task AdvancedFiltersMatchLiteralPathsInclusiveDatesAndSizes()
+  {
+    using var data = TemporaryDirectory.Create();
+    var token = TestContext.Current.CancellationToken;
+    var repo = new SqliteScanRepository(new(data.Path));
+    await repo.InitializeAsync(token);
+    var target = FileEntry("file_100%.txt", 1024, true);
+    var id = await SaveAsync(repo, target, FileEntry("fileX1000.txt", 1024, true),
+      target with { SizeBytes = 1025 }, target with { Extension = ".pdf" },
+      target with { ModifiedAt = target.ModifiedAt.AddDays(-1) }, target with { IsHidden = false });
+    var day = DateOnly.FromDateTime(target.ModifiedAt.LocalDateTime);
+    var editor = new Dirvexa.App.ViewModels.FilterEditor
+    {
+      Minimum = "1 KB", Maximum = "1024", Extension = "TXT", PathText = "_100%",
+      From = day.ToString("yyyy-MM-dd"), Through = day.ToString("yyyy-MM-dd")
+    };
+    Assert.True(editor.TryApply(out var filters));
+    var query = All(id) with { Filters = filters, Hidden = HiddenFilter.HiddenOnly, Category = FileCategory.Documents };
+    var match = Assert.Single((await repo.QueryEntriesAsync(query, token)).Items);
+    Assert.Equal(target.FullPath, match.FullPath);
+    Assert.Equal(1, await CsvExporter.WriteAsync(repo, query, Path.Combine(data.Path, "filtered.csv"), token));
+    editor.Minimum = "2 MB";
+    Assert.False(editor.TryApply(out _));
+    editor.Minimum = "1.5 KB";
+    editor.Maximum = "2 MB";
+    Assert.True(editor.TryApply(out var mb));
+    Assert.Equal(1536, mb!.MinBytes);
+    editor.From = "2025-02-30";
+    Assert.False(editor.TryApply(out _));
+    editor.Load(null);
+    Assert.True(editor.TryApply(out var cleared));
+    Assert.Null(cleared);
+  }
+
   [Fact]
   public async Task FileComparisonShowsAdditionsRemovalsAndSizeChangesAcrossPages()
   {

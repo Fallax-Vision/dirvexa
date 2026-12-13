@@ -210,6 +210,7 @@ public sealed class UiBehaviorTests
     {
       if (theme == "Dark") window.SetRenderScaling(1.5);
       await vm.NavigateHistoryCommand.ExecuteAsync(null);
+      Capture(window, $"rescan-{theme}");
       vm.History.CompareCommand.Execute(null);
       var compare = Assert.IsType<ComparisonViewModel>(vm.History.Comparison);
       Assert.Equal(older, compare.Before!.Scan.Id);
@@ -266,8 +267,113 @@ public sealed class UiBehaviorTests
       await results.ToggleLargestCommand.ExecuteAsync(null);
       Assert.Contains(results.Entries, item => item.Name == "nested");
       Assert.DoesNotContain(results.Entries, item => item.Name == "large.jpg");
+      results.SelectedEntry = results.Entries.Single(item => item.Name == "nested");
+      await results.BrowseEntryCommand.ExecuteAsync(null);
+      Assert.Equal(sub, results.SelectedFolderPath);
+      Assert.Equal(2, results.Breadcrumbs.Count);
+      Capture(window, $"breadcrumbs-{theme}");
+      await results.FollowBreadcrumbCommand.ExecuteAsync(results.Breadcrumbs[0]);
+      Assert.Equal(root, results.SelectedFolderPath);
+      Assert.Single(results.Breadcrumbs);
+      Assert.Null(results.SelectedEntry);
+
+      async Task SwitchView(ResultMode mode)
+      {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Loaded(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+          if (args.PropertyName == nameof(results.IsLoading) && !results.IsLoading) done.TrySetResult();
+        }
+        results.PropertyChanged += Loaded;
+        try
+        {
+          results.SelectedView = results.ViewChoices.Single(view => view.Mode == mode);
+          await done.Task.WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+        }
+        finally { results.PropertyChanged -= Loaded; }
+      }
+
+      await SwitchView(ResultMode.LargestFolders);
+      Assert.Equal(1500, Assert.Single(results.Entries).Entry.SizeBytes);
+      Capture(window, $"folder-sizes-{theme}");
+      await SwitchView(ResultMode.FileAge);
+      Assert.Equal(2, Assert.Single(results.Groups).Group.FileCount);
+      Capture(window, $"age-{theme}");
+      await SwitchView(ResultMode.Extensions);
+      Assert.Equal(".jpg", results.Groups[0].Label);
+      Capture(window, $"extensions-{theme}");
+      var bars = window.GetVisualDescendants().OfType<ProgressBar>()
+        .Where(bar => bar.IsEffectivelyVisible && bar.Maximum == 1).ToArray();
+      Assert.Equal(2, bars.Length);
+      Assert.All(bars, bar =>
+      {
+        var grid = Assert.IsType<Grid>(bar.Parent);
+        var label = grid.Children.Single(control => Grid.GetColumn(control) == 2);
+        Assert.True(bar.Bounds.Right <= label.Bounds.Left);
+      });
+      await results.InspectGroupCommand.ExecuteAsync(results.Groups[0]);
+      Assert.Equal("large.jpg", Assert.Single(results.Entries).Name);
+      results.EditFiltersCommand.Execute(null);
+      Assert.Equal(".jpg", results.Editor.Extension);
+      results.Editor.Minimum = "2 KB";
+      results.Editor.Maximum = "1 KB";
+      await results.SaveFiltersCommand.ExecuteAsync(null);
+      Assert.True(results.EditingFilters);
+      Assert.NotEmpty(results.Editor.Error);
+      Capture(window, $"filters-{theme}");
+      results.Editor.Minimum = "1 KB";
+      results.Editor.Maximum = "2 KB";
+      await results.SaveFiltersCommand.ExecuteAsync(null);
+      Assert.False(results.EditingFilters);
+      Assert.Single(results.Entries);
+      await results.ClearSearchCommand.ExecuteAsync(null);
+      Assert.Equal(2, results.Entries.Count);
     }
     finally { window.Close(); }
+  }
+
+  [AvaloniaTheory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task RescanUsesOriginalRootAndCloseWaitsForDiscard(bool fromHistory)
+  {
+    using var fixture = new UiFixture();
+    var token = TestContext.Current.CancellationToken;
+    var vm = fixture.ViewModel;
+    await vm.InitializeAsync();
+    var saved = await fixture.Repository.CreateScanAsync(fixture.Root.Path, "Saved", DateTimeOffset.UtcNow, token);
+    await fixture.Repository.FinalizeScanAsync(saved, ScanStatus.Completed, new(0, 0, 0, 0, 0, 0, []), DateTimeOffset.UtcNow, token);
+    await vm.NavigateHistoryCommand.ExecuteAsync(null);
+    var item = Assert.Single(vm.History.Scans);
+    if (!fromHistory) await vm.History.OpenCommand.ExecuteAsync(item);
+    var rescan = fromHistory ? vm.History.RescanCommand.ExecuteAsync(item) : vm.Results.RescanCommand.ExecuteAsync(null);
+    await fixture.Scanner.Started.Task.WaitAsync(TimeSpan.FromSeconds(20), token);
+    Assert.Equal(fixture.Root.Path, Assert.IsType<ProgressViewModel>(vm.CurrentPage).RootPath);
+    Assert.NotEqual(saved, fixture.Scanner.ScanId);
+    var close = vm.HandleCloseRequestAsync();
+    vm.ChooseDialogSecondaryCommand.Execute(null);
+    Assert.True(await close);
+    await rescan;
+    Assert.False(vm.IsScanRunning);
+    Assert.Equal(saved, Assert.Single(await fixture.Repository.GetHistoryAsync(token)).Id);
+  }
+
+  [AvaloniaFact]
+  public async Task MissingRescanFolderOffersCorrectionWithoutLosingHistory()
+  {
+    using var fixture = new UiFixture();
+    var token = TestContext.Current.CancellationToken;
+    var vm = fixture.ViewModel;
+    await vm.InitializeAsync();
+    var missing = Path.Combine(fixture.Root.Path, "missing");
+    var id = await fixture.Repository.CreateScanAsync(missing, "Saved", DateTimeOffset.UtcNow, token);
+    await fixture.Repository.FinalizeScanAsync(id, ScanStatus.Completed, new(0, 0, 0, 0, 0, 0, []), DateTimeOffset.UtcNow, token);
+    await vm.NavigateHistoryCommand.ExecuteAsync(null);
+    await vm.History.RescanCommand.ExecuteAsync(Assert.Single(vm.History.Scans));
+    Assert.Same(vm.ScanLanding, vm.CurrentPage);
+    Assert.True(vm.ScanLanding.HasError);
+    Assert.False(fixture.Scanner.Started.Task.IsCompleted);
+    Assert.Equal(id, Assert.Single(await fixture.Repository.GetHistoryAsync(token)).Id);
   }
 
   private static void Capture(Window window, string name)
@@ -300,7 +406,7 @@ public sealed class UiBehaviorTests
       Repository = new(paths);
       Scanner = new(Repository);
       ViewModel = new(Scanner, Repository, new(paths), paths, Actions, new TestUpdates(),
-        SemanticVersion.Parse("0.5.0"), AppDistribution.Portable, () => Task.FromResult<string?>(null),
+        SemanticVersion.Parse("0.6.0"), AppDistribution.Portable, () => Task.FromResult<string?>(null),
         _ => { }, new(paths));
     }
     public void Dispose() { Data.Dispose(); Root.Dispose(); }

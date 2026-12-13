@@ -32,7 +32,7 @@ public static class CsvExporter
           {
             token.ThrowIfCancellationRequested();
             var file = entry.Kind == EntryKind.File;
-            var size = file ? entry.SizeBytes.ToString(CultureInfo.InvariantCulture) : "";
+            var size = file || query.RecursiveFolders ? entry.SizeBytes.ToString(CultureInfo.InvariantCulture) : "";
             var category = file ? entry.Category.ToString() : "";
             writer.WriteLine($"{Quote(entry.Name)},{entry.Kind},{category},{size},{entry.ModifiedAt.UtcDateTime:O},{entry.IsHidden},{Quote(entry.FullPath)}");
             rows++;

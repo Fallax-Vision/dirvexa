@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Dirvexa.App.Infrastructure;
 
-public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
+public sealed partial class SqliteScanRepository(AppPaths paths) : IScanRepository
 {
   public const int HistoryLimit = 5;
   private const int FolderChildLimit = 2000;
@@ -294,7 +294,17 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
       where.Add("(name LIKE @search ESCAPE '\\' COLLATE NOCASE OR full_path LIKE @search ESCAPE '\\' COLLATE NOCASE)");
     else if (!string.IsNullOrWhiteSpace(query.FolderPath))
       where.Add("parent_path = @folder COLLATE NOCASE");
-    if (query.FilesOnly || query.Category is not null) where.Add("kind = @fileKind");
+    if (query.RecursiveFolders) where.Add("kind = @folderKind");
+    if (query.FilesOnly || query.Filters is not null || query.Category is not null) where.Add("kind = @fileKind");
+    if (query.Filters is { } filters)
+    {
+      if (filters.MinBytes.HasValue) where.Add("size_bytes >= @minBytes");
+      if (filters.MaxBytes.HasValue) where.Add("size_bytes <= @maxBytes");
+      if (filters.ModifiedFrom.HasValue) where.Add("modified_utc >= @from");
+      if (filters.ModifiedThrough.HasValue) where.Add("modified_utc < @until");
+      if (filters.Extension is not null) where.Add("extension = @extension COLLATE NOCASE");
+      if (filters.PathContains is not null) where.Add("full_path LIKE @pathFilter ESCAPE '\\' COLLATE NOCASE");
+    }
     if (query.Category is not null) where.Add("category = @category");
     if (query.Hidden == HiddenFilter.HiddenOnly) where.Add("is_hidden = 1");
     if (query.Hidden == HiddenFilter.VisibleOnly) where.Add("is_hidden = 0");
@@ -303,6 +313,12 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
 
   private static void ConfigureEntries(SqliteCommand command, EntryQuery query, string whereSql)
   {
+    if (query.RecursiveFolders)
+    {
+      ConfigureFolderSizes(command, query, whereSql);
+      return;
+    }
+
     var orderColumn = query.Sort switch
     {
       EntrySort.Name => "name",
@@ -601,7 +617,17 @@ public sealed class SqliteScanRepository(AppPaths paths) : IScanRepository
       command.Parameters.AddWithValue("@search", $"%{EscapeLike(query.SearchText.Trim())}%");
     else if (!string.IsNullOrWhiteSpace(query.FolderPath))
       command.Parameters.AddWithValue("@folder", query.FolderPath);
-    if (query.FilesOnly || query.Category is not null)
+    if (query.RecursiveFolders) command.Parameters.AddWithValue("@folderKind", (int)EntryKind.Directory);
+    if (query.Filters is { } filters)
+    {
+      if (filters.MinBytes is long min) command.Parameters.AddWithValue("@minBytes", min);
+      if (filters.MaxBytes is long max) command.Parameters.AddWithValue("@maxBytes", max);
+      if (filters.ModifiedFrom is DateOnly from) command.Parameters.AddWithValue("@from", LocalMidnight(from));
+      if (filters.ModifiedThrough is DateOnly through) command.Parameters.AddWithValue("@until", LocalMidnight(through.AddDays(1)));
+      if (filters.Extension is string ext) command.Parameters.AddWithValue("@extension", ext);
+      if (filters.PathContains is string path) command.Parameters.AddWithValue("@pathFilter", $"%{EscapeLike(path)}%");
+    }
+    if (query.FilesOnly || query.Filters is not null || query.Category is not null)
       command.Parameters.AddWithValue("@fileKind", (int)EntryKind.File);
     if (query.Category is not null)
       command.Parameters.AddWithValue("@category", (int)query.Category.Value);

@@ -15,12 +15,28 @@ without modifying the scanned content.
 - Full saved snapshots with lazy folder navigation, search, category/hidden
   filters, server-side sorting, and paged rows.
 - Read-only copy path, open, and reveal-in-Explorer actions.
+- **Browse folders** shows clickable breadcrumbs. Select a folder and choose
+  **Browse** to inspect its saved contents. **Open** still opens it in Windows.
+- **Largest folders** ranks subfolders by the total logical size of all recorded
+  descendant files. Parent totals include their children. Adding all folder
+  totals would count nested files more than once. Search and visibility filter
+  the folders shown. File-only filters are paused in this view.
+- **File age** and **Extensions** show file counts, sizes, and shares of matching
+  bytes. Age uses the last modified date relative to the scan's local completion
+  date. Choose a row to inspect the underlying files, largest first.
+- **Filters** narrows files across the snapshot by minimum and maximum size,
+  inclusive local modification dates, exact extension and literal path text.
+  Enter sizes in bytes or with KB, MB, GB, TB. A single dot finds files without
+  an extension. **Clear** resets all filters and search.
+- **Rescan** starts a fresh snapshot from a saved root in History or Results.
+  The usual five-snapshot retention limit applies.
 - **Largest files** ranks all matching files in the snapshot by logical size.
   Search, category, and visibility filters still apply. Return to the folder to
   resume normal sorting and browsing.
 - **Export CSV** saves every page of the last applied results, in display order,
   to a new local file. Search text takes effect after you press Enter or Search.
   The CSV contains full paths, sizes in bytes and UTC modification timestamps.
+  Grouped views export the matching files. Largest folders exports recursive totals.
 - Newest-5 history retention with individual and clear-all deletion.
 - **History → Compare scans** shows changes from one saved snapshot to another
   in total bytes, file and folder counts, and storage by category. For scans of
@@ -62,7 +78,7 @@ dotnet run --project src/Dirvexa.App/Dirvexa.App.csproj
 Build portable and setup artifacts:
 
 ```powershell
-./scripts/Build-Windows.ps1 -Version 0.5.0
+./scripts/Build-Windows.ps1 -Version 0.6.0
 ```
 
 The checked-in app icon is generated from the symmetrical directory-focus mark

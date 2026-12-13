@@ -39,6 +39,7 @@ public interface IScanRepository
   Task<IReadOnlyList<ScanRecord>> GetHistoryAsync(CancellationToken cancellationToken = default);
   Task<PagedResult<ScanEntryRecord>> QueryEntriesAsync(EntryQuery query, CancellationToken cancellationToken = default);
   Task VisitEntriesAsync(EntryQuery query, Action<ScanEntryRecord> visit, CancellationToken cancellationToken);
+  Task<PagedResult<StorageGroup>> GetBreakdownAsync(EntryQuery query, DateOnly? ageAt, CancellationToken cancellationToken);
   Task<ChangePage> GetFileChangesAsync(Guid before, Guid after, int page, CancellationToken cancellationToken);
   Task<FolderPage> GetChildFoldersAsync(Guid scanId, string parentPath, CancellationToken cancellationToken = default);
   Task<IReadOnlyList<ScanIssueRecord>> GetIssuesAsync(Guid scanId, int limit, CancellationToken cancellationToken = default);
